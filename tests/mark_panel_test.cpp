@@ -100,13 +100,13 @@ int main(int argc, char** argv) {
         "标签列显示标签");
 
   panel.SetStorage(QStringLiteral("C:/media/测试.mp4.lapian.json"), false);
-  Check(panel.StorageSummary().contains(QStringLiteral("sidecar")),
-        "非回退时显示 sidecar");
+  Check(panel.StorageSummary().contains(QStringLiteral("测试.mp4.lapian.json")),
+        "常规位置显示标记文件名");
   Check(panel.StorageSummary().contains(QStringLiteral("未写入")),
         "未落盘时标注未写入");
   panel.SetStorage(QStringLiteral("C:/appdata/marks/abc.json"), true);
-  Check(panel.StorageSummary().contains(QStringLiteral("%APPDATA% 回退")),
-        "回退时明确显示 %APPDATA% 回退");
+  Check(panel.StorageSummary().contains(QStringLiteral("备用位置")),
+        "回退时明确显示备用位置");
   panel.SetStorage(QStringLiteral("C:/media/测试.mp4.lapian.json"), false);
 
   panel.SetWarnings({});
@@ -150,6 +150,40 @@ int main(int argc, char** argv) {
   Check(activated_id == QStringLiteral("id-0"), "点击行发出标记 id");
   Check(activated_frame == 0, "点击行发出帧号 0");
   Check(activated_count >= 1, "点击触发跳转信号");
+
+  // 左键拖框选中连续行，Delete 对整组选中标记只发一次请求。
+  QStringList batch_ids;
+  QObject::connect(&panel, &MarkPanel::deleteManyRequested,
+                   [&](const QStringList& ids) { batch_ids = ids; });
+  const QRect third_rect = tree->visualItemRect(tree->topLevelItem(2));
+  const QPoint drag_start = rect.center();
+  const QPoint drag_end = third_rect.center();
+  const int activations_before_drag = activated_count;
+  QMouseEvent drag_press(QEvent::MouseButtonPress, QPointF(drag_start),
+                         QPointF(drag_start), Qt::LeftButton, Qt::LeftButton,
+                         Qt::NoModifier);
+  QApplication::sendEvent(tree->viewport(), &drag_press);
+  QMouseEvent drag_move(QEvent::MouseMove, QPointF(drag_end), QPointF(drag_end),
+                        Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+  QApplication::sendEvent(tree->viewport(), &drag_move);
+  QMouseEvent drag_release(QEvent::MouseButtonRelease, QPointF(drag_end),
+                           QPointF(drag_end), Qt::LeftButton, Qt::NoButton,
+                           Qt::NoModifier);
+  QApplication::sendEvent(tree->viewport(), &drag_release);
+  Check(panel.SelectedMarkIds() ==
+            QStringList({QStringLiteral("id-0"), QStringLiteral("id-1"),
+                         QStringLiteral("id-2")}),
+        "拖框选中三条标记");
+  Check(activated_count == activations_before_drag, "拖框不触发跳帧");
+  delete_action->trigger();
+  Check(batch_ids.size() == 3, "Delete 批量删除只发一次请求");
+  panel.SetMarks(marks);
+  Check(panel.SelectedMarkIds().size() == 3, "刷新列表保留多选状态");
+  tree->clearSelection();
+  tree->topLevelItem(2)->setSelected(true);
+  panel.SetMarks(marks);
+  Check(panel.SelectedMarkIds() == QStringList{QStringLiteral("id-2")},
+        "刷新列表按选中 ID 精确恢复，不额外选中当前行");
 
   panel.SelectMark("id-42");
   Check(panel.SelectedMarkId() == QStringLiteral("id-42"), "SelectMark 选中指定标记");
@@ -281,6 +315,50 @@ int main(int argc, char** argv) {
   Check(label_edit->text() == QStringLiteral("帧 6") &&
             note_edit->toPlainText().contains(QStringLiteral("第一处转场")),
         "新标记载入自己的标签/备注");
+
+  edit_count = 0;
+  label_edit->setText(QStringLiteral("框选前编辑"));
+  tree->scrollToItem(tree->topLevelItem(8));
+  QApplication::processEvents();
+  const QPoint selection_start = tree->visualItemRect(tree->topLevelItem(6)).center();
+  const QPoint selection_end = tree->visualItemRect(tree->topLevelItem(8)).center();
+  QMouseEvent selection_press(QEvent::MouseButtonPress, QPointF(selection_start),
+                               QPointF(selection_start), Qt::LeftButton,
+                               Qt::LeftButton, Qt::NoModifier);
+  QApplication::sendEvent(tree->viewport(), &selection_press);
+  QMouseEvent selection_move(QEvent::MouseMove, QPointF(selection_end),
+                              QPointF(selection_end), Qt::NoButton,
+                              Qt::LeftButton, Qt::NoModifier);
+  QApplication::sendEvent(tree->viewport(), &selection_move);
+  QMouseEvent selection_release(QEvent::MouseButtonRelease, QPointF(selection_end),
+                                 QPointF(selection_end), Qt::LeftButton,
+                                 Qt::NoButton, Qt::NoModifier);
+  QApplication::sendEvent(tree->viewport(), &selection_release);
+  Check(panel.SelectedMarkIds().size() == 3 && editor_box->isHidden(),
+        "框选多条时编辑区隐藏");
+  Check(edit_count == 1 && edited_id == QStringLiteral("id-6"),
+        "框选前的未提交编辑只保存一次");
+
+  tree->clearSelection();
+  Check(!panel.HasSelection() && panel.SelectedMarkId().isEmpty() &&
+            editor_box->isHidden(),
+        "清空选区后没有可编辑标记");
+  delete_id.clear();
+  batch_ids.clear();
+  delete_action->trigger();
+  Check(delete_id.isEmpty() && batch_ids.isEmpty(),
+        "空选区的 Delete 不删除旧当前行");
+
+  tree->topLevelItem(8)->setSelected(true);
+  Check(panel.SelectedMarkId() == QStringLiteral("id-8") &&
+            editor_box->isVisible() &&
+            label_edit->text() == QStringLiteral("帧 8"),
+        "唯一选中非当前行时编辑该选中行");
+  label_edit->setText(QStringLiteral("第八帧"));
+  Check(panel.FlushEditor() && edited_id == QStringLiteral("id-8") &&
+            tree->topLevelItem(8)->text(1) == QStringLiteral("第八帧"),
+        "非当前行的编辑提交到实际选中标记");
+  panel.SelectMark("id-6");
 
   QTreeWidgetItem* first_item = tree->topLevelItem(0);
   panel.UpdateMarkText(QStringLiteral("id-0"), QStringLiteral("外部标签"),

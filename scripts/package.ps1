@@ -105,11 +105,12 @@ $versionQuad = Get-VersionQuad $Version
 
 Write-Host '=== 2/5 校验 dist 与许可文本 ==='
 $requiredFiles = @(
-  'lapian.exe', 'lapian_env_check.exe',
+  'lapian.exe', 'lapian_env_check.exe', 'lapian-clip-ffmpeg.exe',
   'SoundTouch.dll',
-  'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll',
+  'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll',
+  'tls\qschannelbackend.dll',
   'platforms\qwindows.dll',
-  'avcodec-61.dll', 'avformat-61.dll', 'avutil-59.dll',
+  'avcodec-61.dll', 'avfilter-10.dll', 'avformat-61.dll', 'avutil-59.dll',
   'swscale-8.dll', 'swresample-5.dll'
 )
 foreach ($rel in $requiredFiles) {
@@ -117,20 +118,10 @@ foreach ($rel in $requiredFiles) {
     throw "dist 缺少必需文件：$rel"
   }
 }
-foreach ($name in @('Qt6Network.dll')) {
-  if (Test-Path -LiteralPath (Join-Path $DistDir $name)) {
-    throw "dist 不应包含网络模块：$name"
-  }
-}
-foreach ($dir in @('tls', 'networkinformation')) {
-  if (Test-Path -LiteralPath (Join-Path $DistDir $dir)) {
-    throw "dist 不应包含网络插件：$dir\"
-  }
-}
-
 $licenseNames = @(
   'LGPL-2.1.txt', 'LGPL-3.0.txt', 'GPL-3.0.txt',
   'SoundTouch-COPYING.txt',
+  'dav1d-COPYING.txt',
   'THIRD-PARTY-NOTICES.md', 'SOURCE-OFFER.md'
 )
 foreach ($name in $licenseNames) {
@@ -170,7 +161,7 @@ Copy-Item -LiteralPath $privacy -Destination (Join-Path $stage 'PRIVACY.txt') -F
 $distStats = Get-TreeStats $DistDir
 $stageStats = Get-TreeStats $stage
 
-Write-Host '=== 4/5 运行负载自检 + 无网络导入检查 + 便携 zip ==='
+Write-Host '=== 4/5 运行负载自检 + 网络导入检查 + 便携 zip ==='
 Push-Location $stage
 try {
   Invoke-Tool -Exe (Join-Path $stage 'lapian_env_check.exe') -Arguments @() -Description 'stage 环境自检'
@@ -254,7 +245,7 @@ foreach ($artifact in $artifacts) {
 }
 $reportLines.Add('')
 $reportLines.Add('P12 判定：每个分发形态均 ≤100MB；本报告不把安装包与便携 zip 相加。')
-$reportLines.Add('无网络：check-imports.ps1 已断言无 QtNetwork/TLS/winhttp/wininet/urlmon 导入。')
+$reportLines.Add('已检查网络依赖并随包提供报告功能的 Qt Network 与 TLS 后端。')
 $reportLines.Add('隐私/卸载：stage 与安装目录含 PRIVACY.txt；卸载默认保留用户数据，仅明确确认或 /CLEARCACHE 清理默认在线缓存。')
 
 $reportPath = Join-Path $OutDir 'package-report.txt'

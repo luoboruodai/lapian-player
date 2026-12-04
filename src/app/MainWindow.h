@@ -48,6 +48,8 @@ class CacheSettingsDialog;
 class PlaybackController;
 class PlayerShell;
 class SnapshotService;
+namespace lapian::report { class ReportWindows; }
+namespace lapian::snapshot { struct SnapshotCollection; }
 class StageStack;
 class TimelineWidget;
 
@@ -884,6 +886,7 @@ class MainWindow : public QMainWindow {
   void FlushMarkEditor();
   void ActivateMark(const QString& id, std::int64_t frame);
   void ApplyDeleteMark(const QString& id, bool confirm);
+  void ApplyDeleteMarks(const QStringList& ids, bool confirm);
   bool SaveMarks(bool show_errors);
   void RefreshMarksUi(const QString& select_id = QString());
   void UpdateMarkStorageUi();
@@ -891,8 +894,15 @@ class MainWindow : public QMainWindow {
   // SyncInspectorChrome = 计数徽标 + 存储页脚 + 信息页（全部只读、无 IO）。
   void SyncInspectorChrome();
   // 扫历史截图（<视频目录>/snapshots 或在线 <bvid>/index.jsonl）；只在打开/截图后/切到截图页时调。
+  lapian::snapshot::SnapshotCollection CurrentSnapshotCollection() const;
   void RefreshInspectorShots();
+  void DeleteInspectorShots(const QStringList& paths);
   void RefreshInspectorInfo();
+  void ExportReviewReport();
+  void ExportClip();
+  void SyncClipAction();
+  QString ReportVideoKey() const;
+  void PrepareReviewReport(const QString& key);
   // 折叠/非标记 tab 时先展开并切到“标记”（FocusNoteEditor / 点标记跳转用）。
   void EnsureInspectorMarksVisible();
   QString SnapshotPicturesRoot() const;
@@ -982,6 +992,7 @@ class MainWindow : public QMainWindow {
   QTimer* audio_status_timer_ = nullptr;
   QAction* open_action_ = nullptr;
   QAction* online_action_ = nullptr;
+  QAction* report_action_ = nullptr;
   QAction* cache_settings_action_ = nullptr;
   QAction* online_cancel_action_ = nullptr;
   QAction* play_action_ = nullptr;
@@ -996,6 +1007,8 @@ class MainWindow : public QMainWindow {
   QAction* loop_toggle_action_ = nullptr;
   QAction* loop_clear_action_ = nullptr;
   QAction* mark_action_ = nullptr;
+  QAction* export_clip_action_ = nullptr;
+  bool exporting_clip_ = false;
   QAction* snapshot_action_ = nullptr;
   QAction* fullscreen_action_ = nullptr;
   QAction* exit_fullscreen_action_ = nullptr;
@@ -1037,6 +1050,7 @@ class MainWindow : public QMainWindow {
   std::unique_ptr<lapian::core::MarkStore> marks_;
   std::unique_ptr<lapian::core::SettingsStore> settings_store_;
   std::unique_ptr<SnapshotService> snapshots_;
+  std::unique_ptr<lapian::report::ReportWindows> report_windows_;
   lapian::core::LoopRange loop_;
   // W1：工作区 A/B 按视频记忆（本地 sidecar / 在线记录目录）。
   std::unique_ptr<lapian::core::WorkRangeStore> work_range_;

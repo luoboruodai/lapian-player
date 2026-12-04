@@ -2,6 +2,8 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QApplication>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QEnterEvent>
 #include <QFontMetrics>
@@ -11,10 +13,13 @@
 #include <QImage>
 #include <QImageReader>
 #include <QLabel>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPen>
 #include <QResizeEvent>
+#include <QRubberBand>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QStyle>
@@ -24,7 +29,6 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <functional>
 #include <utility>
 
 #include "app/MarkPanel.h"
@@ -41,7 +45,7 @@ QColor TabColor(bool active, bool hovered) {
   if (active) {
     return Color(kColorText);
   }
-  return hovered ? Color(kColorTextDim) : Color(kColorTextMute);
+  return hovered ? Color(kColorText) : Color(kColorTextDim);
 }
 
 // 自绘 tab：原型 .ins-tab（active = 面板底 + 顶部 2px accent 细线；右侧 1px 分隔）。
@@ -54,6 +58,7 @@ class InspectorTab : public QAbstractButton {
                QWidget* parent)
       : QAbstractButton(parent), text_(text), glyph_(glyph) {
     setObjectName(object_name);
+    setAccessibleName(text);
     setCheckable(true);
     setFocusPolicy(Qt::NoFocus);
     setCursor(Qt::PointingHandCursor);
@@ -110,13 +115,9 @@ class InspectorTab : public QAbstractButton {
     painter.setRenderHint(QPainter::Antialiasing, true);
     const QRect area = rect();
     const bool active = isChecked();
-    painter.fillRect(area, active ? Color(kColorSurface) : Color(kColorSurface2));
-    painter.fillRect(QRect(area.right(), area.top(), 1, area.height()),
-                     Color(kColorBorder));
-    if (active) {
-      painter.fillRect(QRect(area.left(), area.top(), area.width() - 1, 2),
-                       Color(kColorAccent));
-    }
+    painter.fillRect(area, Color(hovered_ ? kColorSurface3 : kColorSurface2));
+    if (active)
+      painter.fillRect(QRect(7, area.bottom() - 2, area.width() - 14, 2), Color(kColorAccent));
     const QColor foreground = TabColor(active, hovered_);
     if (!compact_) {
       const int icon_y = (area.height() - kTabIconSize) / 2;
@@ -177,9 +178,9 @@ class InspectorTab : public QAbstractButton {
 // （QScrollArea 只画可见区域 → 首屏只解码几张小图，无后台线程/定时器）。
 class ShotTile : public QWidget {
  public:
-  ShotTile(InspectorPanel::ShotItem item, std::function<void()> on_click,
-           QWidget* parent)
-      : QWidget(parent), item_(std::move(item)), on_click_(std::move(on_click)) {
+  ShotTile(InspectorPanel::ShotItem item, QWidget* parent)
+      : QWidget(parent), item_(std::move(item)) {
+    setObjectName(QStringLiteral("v2ShotTile"));
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::NoFocus);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -205,6 +206,16 @@ class ShotTile : public QWidget {
     return QSize(frame_width_ > 0 ? frame_width_ : 140, height());
   }
 
+  const QString& path() const { return item_.path; }
+  qint64 frame() const { return item_.frame; }
+  void SetSelected(bool selected) {
+    if (selected_ == selected) {
+      return;
+    }
+    selected_ = selected;
+    update();
+  }
+
  protected:
   void paintEvent(QPaintEvent* event) override {
     Q_UNUSED(event);
@@ -214,8 +225,7 @@ class ShotTile : public QWidget {
     QPainterPath clip;
     clip.addRoundedRect(QRectF(area).adjusted(0.5, 0.5, -0.5, -0.5), 3.0, 3.0);
     painter.setClipPath(clip);
-    painter.fillRect(area, hovered_ ? QColor(0x1d, 0x1d, 0x23)
-                                    : QColor(0x10, 0x10, 0x13));
+    painter.fillRect(area, Color(selected_ ? kColorAccentOnBg : hovered_ ? kColorSurface3 : kColorAppBg));
     const QRect image_rect(1, 1, std::max(1, area.width() - 2),
                            std::max(1, area.height() - 19));
     EnsurePixmap(image_rect.size());
@@ -236,13 +246,14 @@ class ShotTile : public QWidget {
                        QStringLiteral("缩略图不可用"));
     }
     painter.setClipping(false);
-    painter.setPen(Color(kColorBorder));
+    painter.setPen(QPen(selected_ ? Color(kColorAccent) : Color(kColorBorder),
+                        selected_ ? 2 : 1));
     painter.setBrush(Qt::NoBrush);
     painter.drawRoundedRect(QRectF(area).adjusted(0.5, 0.5, -0.5, -0.5), 3.0, 3.0);
 
     const QRect caption(4, area.height() - 18, std::max(1, area.width() - 8), 16);
     painter.setFont(MonoFont(10.0));
-    painter.setPen(Color(kColorTextDim));
+    painter.setPen(selected_ ? Color(kColorText) : Color(kColorTextDim));
     painter.drawText(caption, Qt::AlignLeft | Qt::AlignVCenter,
                      QStringLiteral("f%1").arg(item_.frame));
     if (!item_.timecode.isEmpty()) {
@@ -250,14 +261,6 @@ class ShotTile : public QWidget {
       painter.drawText(caption, Qt::AlignRight | Qt::AlignVCenter,
                        item_.timecode);
     }
-  }
-
-  void mouseReleaseEvent(QMouseEvent* event) override {
-    if (event != nullptr && event->button() == Qt::LeftButton &&
-        rect().contains(event->position().toPoint()) && on_click_) {
-      on_click_();
-    }
-    QWidget::mouseReleaseEvent(event);
   }
 
   void enterEvent(QEnterEvent* event) override {
@@ -302,11 +305,11 @@ class ShotTile : public QWidget {
   }
 
   InspectorPanel::ShotItem item_;
-  std::function<void()> on_click_;
   QPixmap pixmap_;
   int frame_width_ = 0;
   bool attempted_ = false;
   bool hovered_ = false;
+  bool selected_ = false;
 };
 
 }  // namespace
@@ -497,8 +500,11 @@ QWidget* InspectorPanel::BuildShotsPage() {
   shot_grid_ = new QWidget(shot_scroll_);
   shot_grid_->setObjectName(QStringLiteral("v2ShotGrid"));
   SetStyledBackground(shot_grid_);
+  shot_grid_->installEventFilter(this);
+  shot_selection_band_ = new QRubberBand(QRubberBand::Rectangle, shot_grid_);
+  shot_selection_band_->setAttribute(Qt::WA_TransparentForMouseEvents);
   shot_layout_ = new QGridLayout(shot_grid_);
-  shot_layout_->setContentsMargins(8, 8, 8, 8);
+  shot_layout_->setContentsMargins(12, 12, 12, 12);
   shot_layout_->setHorizontalSpacing(6);
   shot_layout_->setVerticalSpacing(6);
   shot_layout_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
@@ -506,7 +512,7 @@ QWidget* InspectorPanel::BuildShotsPage() {
   shot_scroll_->hide();
   layout->addWidget(shot_scroll_, 1);
 
-  shot_empty_ = new QLabel(QStringLiteral("还没有截图（S）"), page);
+  shot_empty_ = new QLabel(QStringLiteral("暂无截图"), page);
   shot_empty_->setObjectName(QStringLiteral("v2ShotEmpty"));
   shot_empty_->setAlignment(Qt::AlignCenter);
   shot_empty_->setWordWrap(true);
@@ -736,6 +742,134 @@ void InspectorPanel::SetShotItems(const QVector<ShotItem>& items) {
   }
 }
 
+QStringList InspectorPanel::SelectedShotPaths() const {
+  QStringList paths;
+  for (QWidget* widget : shot_tiles_) {
+    const auto* tile = static_cast<const ShotTile*>(widget);
+    if (selected_shot_paths_.contains(tile->path())) {
+      paths.push_back(tile->path());
+    }
+  }
+  return paths;
+}
+
+bool InspectorPanel::eventFilter(QObject* watched, QEvent* event) {
+  if (watched != shot_grid_ &&
+      std::find(shot_tiles_.begin(), shot_tiles_.end(), watched) ==
+          shot_tiles_.end()) {
+    return QWidget::eventFilter(watched, event);
+  }
+
+  auto* widget = static_cast<QWidget*>(watched);
+  auto* tile = watched == shot_grid_ ? nullptr : static_cast<ShotTile*>(widget);
+  if (event->type() == QEvent::ContextMenu && tile != nullptr) {
+    auto* context = static_cast<QContextMenuEvent*>(event);
+    ShowShotContextMenu(tile->path(), context->globalPos());
+    return true;
+  }
+  if (event->type() != QEvent::MouseButtonPress &&
+      event->type() != QEvent::MouseMove &&
+      event->type() != QEvent::MouseButtonRelease) {
+    return QWidget::eventFilter(watched, event);
+  }
+
+  auto* mouse = static_cast<QMouseEvent*>(event);
+  const QPoint point = widget->mapTo(shot_grid_, mouse->position().toPoint());
+  if (event->type() == QEvent::MouseButtonPress &&
+      mouse->button() == Qt::LeftButton) {
+    shot_press_active_ = true;
+    shot_dragging_ = false;
+    shot_drag_origin_ = point;
+    shot_press_path_ = tile == nullptr ? QString() : tile->path();
+    shot_drag_additive_ = (mouse->modifiers() &
+                           (Qt::ControlModifier | Qt::MetaModifier)) != 0;
+    shot_drag_base_selection_ = shot_drag_additive_ ? selected_shot_paths_
+                                                    : QSet<QString>();
+    return true;
+  }
+  if (event->type() == QEvent::MouseMove && shot_press_active_ &&
+      (mouse->buttons() & Qt::LeftButton) != 0) {
+    if (!shot_dragging_ &&
+        (point - shot_drag_origin_).manhattanLength() <
+            QApplication::startDragDistance()) {
+      return true;
+    }
+    shot_dragging_ = true;
+    const QRect area = QRect(shot_drag_origin_, point).normalized();
+    shot_selection_band_->setGeometry(area);
+    shot_selection_band_->show();
+    UpdateShotSelection(area);
+    return true;
+  }
+  if (event->type() == QEvent::MouseButtonRelease &&
+      mouse->button() == Qt::LeftButton && shot_press_active_) {
+    shot_press_active_ = false;
+    if (shot_dragging_) {
+      shot_dragging_ = false;
+      shot_selection_band_->hide();
+      return true;
+    }
+    if (tile == nullptr || !tile->geometry().contains(point) ||
+        tile->path() != shot_press_path_) {
+      if (!shot_drag_additive_) {
+        selected_shot_paths_.clear();
+        RefreshShotTileSelection();
+      }
+      return true;
+    }
+    if (shot_drag_additive_) {
+      if (selected_shot_paths_.contains(tile->path())) {
+        selected_shot_paths_.remove(tile->path());
+      } else {
+        selected_shot_paths_.insert(tile->path());
+      }
+    } else {
+      selected_shot_paths_ = QSet<QString>{tile->path()};
+      emit shotActivated(tile->frame(), tile->path());
+    }
+    RefreshShotTileSelection();
+    return true;
+  }
+  return QWidget::eventFilter(watched, event);
+}
+
+void InspectorPanel::RefreshShotTileSelection() {
+  for (QWidget* widget : shot_tiles_) {
+    auto* tile = static_cast<ShotTile*>(widget);
+    tile->SetSelected(selected_shot_paths_.contains(tile->path()));
+  }
+}
+
+void InspectorPanel::UpdateShotSelection(const QRect& area) {
+  selected_shot_paths_ = shot_drag_base_selection_;
+  for (QWidget* widget : shot_tiles_) {
+    auto* tile = static_cast<ShotTile*>(widget);
+    if (area.intersects(tile->geometry())) {
+      selected_shot_paths_.insert(tile->path());
+    }
+  }
+  RefreshShotTileSelection();
+}
+
+void InspectorPanel::ShowShotContextMenu(const QString& path,
+                                         const QPoint& global_pos) {
+  if (!selected_shot_paths_.contains(path)) {
+    selected_shot_paths_ = QSet<QString>{path};
+    RefreshShotTileSelection();
+  }
+  QMenu menu(this);
+  QAction* open = menu.addAction(QStringLiteral("打开截图所在文件夹"));
+  QAction* remove = menu.addAction(
+      QStringLiteral("清理所选 %1 张截图").arg(SelectedShotPaths().size()));
+  connect(open, &QAction::triggered, this, [this, path]() {
+    emit openShotFolderRequested(path);
+  });
+  connect(remove, &QAction::triggered, this, [this]() {
+    emit deleteShotsRequested(SelectedShotPaths());
+  });
+  menu.exec(global_pos);
+}
+
 void InspectorPanel::SetInfoRows(const QVector<InfoRow>& rows) {
   if (info_table_ == nullptr) {
     return;
@@ -844,7 +978,8 @@ void InspectorPanel::UpdateShotGeometry() {
   }
   const int grid_width = shot_grid_->width();
   if (grid_width > 0 && !shot_tiles_.isEmpty()) {
-    const int available = grid_width - 16 - 6;  // 左右边距 8 + 列间距 6
+    const auto margins = shot_layout_->contentsMargins();
+    const int available = grid_width - margins.left() - margins.right() - shot_layout_->horizontalSpacing();
     const int column_width = std::max(80, available / 2);
     for (QWidget* widget : shot_tiles_) {
       auto* tile = static_cast<ShotTile*>(widget);
@@ -862,7 +997,7 @@ void InspectorPanel::UpdateShotGeometry() {
   }
   const int total =
       rows <= 0 ? 0
-                : 16 + rows * row_height +
+                : shot_layout_->contentsMargins().top() + shot_layout_->contentsMargins().bottom() + rows * row_height +
                       (rows - 1) * shot_layout_->verticalSpacing();
   shot_grid_->setMinimumHeight(total);
 }
@@ -871,6 +1006,9 @@ void InspectorPanel::RebuildShotTiles() {
   if (shot_layout_ == nullptr) {
     return;
   }
+  shot_press_active_ = false;
+  shot_dragging_ = false;
+  shot_selection_band_->hide();
   for (QWidget* tile : shot_tiles_) {
     shot_layout_->removeWidget(tile);
     tile->deleteLater();
@@ -880,17 +1018,19 @@ void InspectorPanel::RebuildShotTiles() {
   const int start = static_cast<int>(shot_items_.size()) - count;
   for (int i = start; i < shot_items_.size(); ++i) {
     const ShotItem item = shot_items_.at(i);
-    const qint64 frame = item.frame;
-    const QString path = item.path;
-    auto* tile = new ShotTile(item,
-                              [this, frame, path]() {
-                                emit shotActivated(frame, path);
-                              },
-                              shot_grid_);
+    auto* tile = new ShotTile(item, shot_grid_);
+    tile->installEventFilter(this);
     const int index = i - start;
     shot_layout_->addWidget(tile, index / 2, index % 2);
     shot_tiles_.push_back(tile);
   }
+  QSet<QString> visible_paths;
+  for (QWidget* widget : shot_tiles_) {
+    auto* tile = static_cast<ShotTile*>(widget);
+    visible_paths.insert(tile->path());
+  }
+  selected_shot_paths_.intersect(visible_paths);
+  RefreshShotTileSelection();
   shot_tiles_built_ = true;
   UpdateShotGeometry();
 }

@@ -1,71 +1,136 @@
-# 构建与离线测试（手动触发）
-#
-# 说明：
-# - 这是「尽力而为」的 CI：依赖体积大（Qt/FFmpeg），且仓库测试里有相当一部分需要本地
-#   `media/` 素材（未入库），所以这里只跑**不依赖素材**的纯逻辑单测。
-# - 触发方式：Actions → build → Run workflow（workflow_dispatch），避免 push 时出现红叉。
-# - 若你愿意维护完整的 CI（媒体夹具 + 在线用例），欢迎提交 PR。
-name: build
+name: Windows x64 release
 
 on:
+  push:
+    branches:
+      - 'codex/release-*'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   windows:
-    runs-on: windows-latest
-    timeout-minutes: 120
+    runs-on: windows-2022
+    timeout-minutes: 180
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: 安装 Qt 6.8.3
+      - name: Check release version
+        shell: pwsh
+        run: |
+          $cmake = Get-Content CMakeLists.txt -Raw -Encoding UTF8
+          if ($cmake -notmatch 'project\s*\(\s*lapian\s+VERSION\s+0\.2\.0\b') {
+            throw 'This workflow packages only Lapian 0.2.0.'
+          }
+
+      - name: Install Qt 6.8.3
         uses: jurplel/install-qt-action@v4
         with:
-          version: "6.8.3"
+          version: '6.8.3'
           arch: win64_msvc2022_64
-          modules: "qttools"
+          modules: qttools
           cache: true
 
-      - name: 启用 MSVC
+      - name: Enable MSVC x64
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
-      - name: 下载 FFmpeg（LGPL shared 7.1）
+      - name: Restore LGPL FFmpeg 7.1.1 build
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: third_party/ffmpeg/build-msvc/ffmpeg-7.1.1-minimal
+          key: windows-2022-ffmpeg-7.1.1-dav1d-1.5.4-${{ hashFiles('scripts/build-ffmpeg.ps1') }}
+
+      - name: Prepare MSYS2 build tools
+        id: msys2
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          release: false
+          install: >-
+            make nasm pkgconf diffutils
+
+      - name: Prepare native Meson and Ninja
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-lgpl-shared-7.1.zip'
-          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
-          Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'ffmpeg') -Force
-          $src = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'ffmpeg') -Directory | Select-Object -First 1
-          if (-not (Test-Path (Join-Path $src.FullName 'include\libavformat\avformat.h'))) { throw 'FFmpeg 包结构不符' }
-          $dst = Join-Path $PWD 'third_party\ffmpeg\prebuilt'
-          New-Item -ItemType Directory -Force -Path $dst | Out-Null
-          Copy-Item (Join-Path $src.FullName '*') $dst -Recurse -Force
-          "FFMPEG_ROOT=$dst" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          py -3 -m pip install --user meson ninja
+          if ($LASTEXITCODE -ne 0) { throw 'Meson/Ninja installation failed' }
+          $scripts = (& py -3 -c 'import sysconfig; print(sysconfig.get_path("scripts", scheme="nt_user"))').Trim()
+          if (-not (Test-Path (Join-Path $scripts 'meson.exe'))) { throw 'meson.exe missing' }
+          $scripts | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
-      - name: 构建 SoundTouch
-        shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/build-soundtouch.ps1
-
-      - name: 配置
+      - name: Build LGPL FFmpeg with dav1d and Media Foundation
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          cmake -S . -B build/ci -G "Visual Studio 17 2022" -A x64 `
-            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
-            -DFFMPEG_ROOT="$env:FFMPEG_ROOT"
+          $buildRoot = Join-Path $env:RUNNER_TEMP 'lapian-ffmpeg'
+          $msysRoot = '${{ steps.msys2.outputs.msys2-location }}'
+          if (-not (Test-Path (Join-Path $msysRoot 'usr\bin\bash.exe'))) {
+            throw "MSYS2 location is invalid: $msysRoot"
+          }
+          powershell -ExecutionPolicy Bypass -File scripts/build-ffmpeg.ps1 `
+            -BuildRoot $buildRoot -Msys2Root $msysRoot -Jobs 4
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg build failed' }
 
-      - name: 构建
-        shell: pwsh
-        run: cmake --build build/ci --config Release --parallel
+      - name: Cache LGPL FFmpeg build
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: third_party/ffmpeg/build-msvc/ffmpeg-7.1.1-minimal
+          key: windows-2022-ffmpeg-7.1.1-dav1d-1.5.4-${{ hashFiles('scripts/build-ffmpeg.ps1') }}
 
-      - name: 离线单测（不依赖 media/ 素材）
+      - name: Build SoundTouch
         shell: pwsh
         run: |
-          $tmp = Join-Path $PWD 'build/tmp'
-          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-          $env:TEMP = $tmp; $env:TMP = $tmp
-          ctest --test-dir build/ci -C Release --output-on-failure `
-            -R "lapian_(app_settings|frame_math|frame_index|frame_cache|timeline|mark_store|status_notice|time_stretch|snapshot_naming|online_preview)_test"
+          powershell -ExecutionPolicy Bypass -File scripts/build-soundtouch.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'SoundTouch build failed' }
+
+      - name: Build, run full CTest, and package Inno installer
+        shell: pwsh
+        run: |
+          $env:QT_ROOT = $env:QT_ROOT_DIR
+          $env:FFMPEG_ROOT = Join-Path $PWD 'third_party\ffmpeg\build-msvc\ffmpeg-7.1.1-minimal'
+          if (-not (Test-Path (Join-Path $env:FFMPEG_ROOT 'bin\ffmpeg.exe'))) {
+            throw 'Cached FFmpeg lacks ffmpeg.exe'
+          }
+          powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 `
+            -QtRoot $env:QT_ROOT -FfmpegRoot $env:FFMPEG_ROOT -Package
+          if ($LASTEXITCODE -ne 0) { throw 'Release build or package failed' }
+
+      - name: Smoke test installed application
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/ci-windows-smoke.ps1 `
+            -SetupPath out/package/Lapian-0.2.0-setup.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Installed application smoke test failed' }
+
+      - name: Record artifact identity
+        shell: pwsh
+        run: |
+          $items = @('out/package/Lapian-0.2.0-setup.exe',
+                     'out/package/Lapian-0.2.0-portable.zip')
+          $lines = foreach ($item in $items) {
+            if (-not (Test-Path $item)) { throw "Missing artifact: $item" }
+            '{0}  {1}' -f (Get-FileHash $item -Algorithm SHA256).Hash.ToLowerInvariant(),
+                          (Split-Path $item -Leaf)
+          }
+          $lines | Set-Content out/package/SHA256SUMS.txt -Encoding ascii
+          Get-Content out/package/SHA256SUMS.txt
+          "source_sha=$env:GITHUB_SHA" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Upload Windows release candidates
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lapian-0.2.0-windows-x64-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            out/package/Lapian-0.2.0-setup.exe
+            out/package/Lapian-0.2.0-portable.zip
+            out/package/package-report.txt
+            out/package/SHA256SUMS.txt

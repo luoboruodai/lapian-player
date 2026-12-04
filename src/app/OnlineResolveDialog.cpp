@@ -1,5 +1,8 @@
 #include "app/OnlineResolveDialog.h"
 
+
+#include <QTabWidget>
+#include <QTabBar>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -67,11 +70,12 @@ QString FormatDuration(qint64 seconds) {
 }  // namespace
 
 OnlineResolveDialog::OnlineResolveDialog(QWidget* parent) : QDialog(parent) {
-  setWindowTitle(QStringLiteral("在线打开（BV / B 站视频链接）"));
+  setObjectName("onlineResolveDialog");
+  setWindowTitle(QStringLiteral("打开在线影片"));
   setModal(false);
   // P2：最小高度必须低于 150%/200% 的可用逻辑高度，否则窗口无法被夹到屏幕内；
   // 内容超高时由 QScrollArea 滚动（二维码/刷新/取消仍保证可见）。
-  setMinimumSize(560, 420);
+  setMinimumSize(480, 215);
   http_ = std::make_unique<lapian::online::WinHttpClient>();
   SetupUi();
   ReloadCredentialState();
@@ -110,17 +114,38 @@ void OnlineResolveDialog::SetupUi() {
   scroll_content_ = new QWidget(scroll_area_);
   scroll_content_->setObjectName(QStringLiteral("onlineScrollContent"));
   auto* root = new QVBoxLayout(scroll_content_);
-  root->setContentsMargins(14, 12, 14, 12);
+  root->setContentsMargins(20, 12, 20, 16);
   root->setSpacing(8);
   scroll_area_->setWidget(scroll_content_);
   outer->addWidget(scroll_area_);
 
-  auto* intro = new QLabel(
-      QStringLiteral("输入 BV 号或 B 站视频链接（支持 ?p=2）。解析只读取公开元数据，"
-                     "不取流、不播放。请核对标题/UP/时长/分P 后再确认。"),
-      this);
-  intro->setWordWrap(true);
-  root->addWidget(intro);
+  auto* tabs = new QTabWidget(scroll_content_);
+  tabs->setObjectName("onlineSections");
+  tabs->tabBar()->setDrawBase(false);
+  root->addWidget(tabs);
+  auto* video = new QWidget(tabs);
+  auto* account = new QWidget(tabs);
+  auto* video_layout = new QVBoxLayout(video);
+  auto* account_layout = new QVBoxLayout(account);
+  for (auto* column : {video_layout, account_layout}) {
+    column->setContentsMargins(0, 16, 0, 0);
+    column->setSpacing(12);
+    column->setAlignment(Qt::AlignTop);
+  }
+  tabs->addTab(video, QStringLiteral("影片"));
+  tabs->addTab(account, QStringLiteral("账户与隐私"));
+  auto fitPage = [this, tabs](int current) {
+    for (int i = 0; i < tabs->count(); ++i) {
+      auto* page = tabs->widget(i);
+      page->setSizePolicy(QSizePolicy::Preferred, i == current ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    }
+    if (isVisible()) QTimer::singleShot(0, this, [this] { AdjustToContent(); });
+  };
+  fitPage(0);
+  connect(tabs, &QTabWidget::currentChanged, this, fitPage);
+  auto* address = new QLabel(QStringLiteral("哔哩哔哩链接或 BV 号"), video);
+  address->setObjectName("formSectionTitle");
+  video_layout->addWidget(address);
 
   auto* privacy_row = new QHBoxLayout();
 #ifdef _WIN32
@@ -148,11 +173,14 @@ void OnlineResolveDialog::SetupUi() {
   privacy_label_->setObjectName(QStringLiteral("onlinePrivacyNotice"));
   privacy_label_->setWordWrap(true);
   privacy_label_->setTextFormat(Qt::PlainText);
-  privacy_hide_button_ = new QPushButton(QStringLiteral("隐藏说明"), this);
+  privacy_hide_button_ = new QPushButton(QStringLiteral("收起隐私说明"), this);
   privacy_hide_button_->setObjectName(QStringLiteral("onlinePrivacyHide"));
+  privacy_label_->hide();
+  privacy_hide_button_->setText(QStringLiteral("查看隐私说明"));
   privacy_row->addWidget(privacy_label_, 1);
-  privacy_row->addWidget(privacy_hide_button_, 0, Qt::AlignTop);
-  root->addLayout(privacy_row);
+  privacy_row->addWidget(privacy_hide_button_, 0, Qt::AlignLeft | Qt::AlignTop);
+  privacy_row->addStretch();
+
 
   auto* input_row = new QHBoxLayout();
   input_ = new QLineEdit(this);
@@ -164,16 +192,24 @@ void OnlineResolveDialog::SetupUi() {
   resolve_button_ = new QPushButton(QStringLiteral("解析"), this);
   resolve_button_->setObjectName(QStringLiteral("onlineResolveButton"));
   input_row->addWidget(resolve_button_);
-  root->addLayout(input_row);
+  video_layout->addLayout(input_row);
 
-  status_label_ = new QLabel(QStringLiteral("尚未解析"), this);
+  status_label_ = new QLabel(QStringLiteral("解析将向哔哩哔哩请求影片信息"), this);
   status_label_->setObjectName(QStringLiteral("onlineStatus"));
   status_label_->setWordWrap(true);
-  root->addWidget(status_label_);
+  video_layout->addWidget(status_label_);
 
-  SetupCredentialUi(root);
+  SetupCredentialUi(account_layout);
+  account_layout->addLayout(privacy_row);
 
-  auto* form = new QFormLayout();
+  auto* metadata = new QWidget(video);
+  metadata->setObjectName("onlineVideoDetails");
+  metadata->hide();
+  auto* form = new QFormLayout(metadata);
+  form->setContentsMargins(0, 0, 0, 0);
+  form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+  form->setHorizontalSpacing(20);
+  form->setVerticalSpacing(8);
   form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
   title_label_ = new QLabel(this);
   title_label_->setObjectName(QStringLiteral("onlineTitle"));
@@ -196,34 +232,37 @@ void OnlineResolveDialog::SetupUi() {
   quality_label_->setObjectName(QStringLiteral("onlineQualityHint"));
   quality_label_->setWordWrap(true);
 
-  form->addRow(QStringLiteral("标题："), title_label_);
-  form->addRow(QStringLiteral("UP主："), owner_label_);
-  form->addRow(QStringLiteral("总时长："), total_duration_label_);
-  form->addRow(QStringLiteral("分P："), page_combo_);
-  form->addRow(QStringLiteral("当前："), page_info_label_);
-  form->addRow(QStringLiteral("分P时长："), page_duration_label_);
-  form->addRow(QStringLiteral("清晰度："), quality_label_);
-  root->addLayout(form);
+  form->addRow(QStringLiteral("标题"), title_label_);
+  form->addRow(QStringLiteral("UP主"), owner_label_);
+  form->addRow(QStringLiteral("总时长"), total_duration_label_);
+  form->addRow(QStringLiteral("分P"), page_combo_);
+  form->addRow(QStringLiteral("当前"), page_info_label_);
+  form->addRow(QStringLiteral("分P时长"), page_duration_label_);
+  form->addRow(QStringLiteral("清晰度"), quality_label_);
+  video_layout->addWidget(metadata);
 
   error_label_ = new QLabel(this);
   error_label_->setObjectName(QStringLiteral("onlineError"));
   error_label_->setWordWrap(true);
   error_label_->hide();
-  root->addWidget(error_label_);
+  video_layout->addWidget(error_label_);
 
   root->addStretch(1);
 
-  auto* buttons = new QHBoxLayout();
+  auto* footer = new QWidget(this);
+  footer->setObjectName("onlineFooter");
+  auto* buttons = new QHBoxLayout(footer);
+  buttons->setContentsMargins(20, 10, 20, 10);
   buttons->addStretch(1);
   cancel_button_ = new QPushButton(QStringLiteral("关闭"), this);
   cancel_button_->setObjectName(QStringLiteral("onlineCancelButton"));
-  confirm_button_ = new QPushButton(QStringLiteral("确认"), this);
+  confirm_button_ = new QPushButton(QStringLiteral("打开影片"), this);
   confirm_button_->setObjectName(QStringLiteral("onlineConfirmButton"));
   confirm_button_->setToolTip(
       QStringLiteral("确认后在线取流并播放；若该 BV 已完整缓存，则直接打开本地缓存（0 网络）"));
   buttons->addWidget(cancel_button_);
   buttons->addWidget(confirm_button_);
-  root->addLayout(buttons);
+  outer->addWidget(footer);
 
   poll_timer_ = new QTimer(this);
   poll_timer_->setInterval(20);
@@ -241,7 +280,7 @@ void OnlineResolveDialog::SetupUi() {
 }
 
 void OnlineResolveDialog::SetupCredentialUi(QVBoxLayout* root) {
-  auto* box = new QGroupBox(QStringLiteral("登录（可选）"), this);
+  auto* box = new QGroupBox(QStringLiteral("账户登录"), this);
   auto* box_layout = new QVBoxLayout(box);
 
   auth_status_label_ = new QLabel(QStringLiteral("未配置凭据：按未登录处理"), box);
@@ -268,8 +307,7 @@ void OnlineResolveDialog::SetupCredentialUi(QVBoxLayout* root) {
   box_layout->addLayout(row);
 
   auto* hint = new QLabel(
-      QStringLiteral("只接受 SESSDATA；保存/清除都不会立即联网，首次提交 BV 时才检查"
-                     "登录状态。cookie 只发 api.bilibili.com，不跟随重定向。"),
+      QStringLiteral("凭据只用于 api.bilibili.com。提交影片时才检查登录状态。"),
       box);
   hint->setWordWrap(true);
   hint->setTextFormat(Qt::PlainText);
@@ -279,7 +317,7 @@ void OnlineResolveDialog::SetupCredentialUi(QVBoxLayout* root) {
   // T8.2.2：扫码是并存的第二条入口；粘贴入口永远是主路径，不删除/不降级。
   auto* qr_row = new QHBoxLayout();
   auto* qr_hint = new QLabel(
-      QStringLiteral("或使用 B 站手机客户端扫码登录（官方网页二维码，本地渲染）："),
+      QStringLiteral("使用哔哩哔哩客户端扫码"),
       box);
   qr_hint->setWordWrap(true);
   qr_hint->setTextFormat(Qt::PlainText);
@@ -366,7 +404,9 @@ void OnlineResolveDialog::AdjustToContent() {
     content_h = std::max(content_h,
                          scroll_content_->layout()->sizeHint().height());
   }
-  const int target_h = std::clamp(content_h + 4, 420, max_h);
+  const auto* footer = findChild<QWidget*>(QStringLiteral("onlineFooter"));
+  const int footer_h = footer ? footer->sizeHint().height() : 0;
+  const int target_h = std::clamp(content_h + footer_h + 4, 215, max_h);
   resize(preferred_w, target_h);
   if (layout() != nullptr) {
     layout()->activate();
@@ -672,6 +712,7 @@ void OnlineResolveDialog::SetBusy(bool busy) {
 }
 
 void OnlineResolveDialog::ResetResult() {
+  if (title_label_) title_label_->parentWidget()->hide();
   has_video_ = false;
   confirmed_ = false;
   video_ = lapian::online::BiliVideo();
@@ -707,6 +748,7 @@ void OnlineResolveDialog::ResetResult() {
 }
 
 void OnlineResolveDialog::ShowResult(const lapian::online::BiliVideo& video) {
+  title_label_->parentWidget()->show();
   video_ = video;
   has_video_ = true;
   confirmed_ = false;
@@ -736,6 +778,7 @@ void OnlineResolveDialog::ShowResult(const lapian::online::BiliVideo& video) {
 }
 
 void OnlineResolveDialog::ShowError(const lapian::online::BiliResolveError& error) {
+  title_label_->parentWidget()->hide();
   has_video_ = false;
   confirmed_ = false;
   video_ = lapian::online::BiliVideo();
@@ -776,6 +819,7 @@ void OnlineResolveDialog::UpdateSelectedPage() {
 void OnlineResolveDialog::UpdateConfirmState() {
   if (confirm_button_ != nullptr) {
     confirm_button_->setEnabled(!resolving_ && has_video_ && !confirmed_);
+    if (isVisible()) AdjustToContent();
   }
 }
 
@@ -1064,12 +1108,10 @@ void OnlineResolveDialog::OnClearCredential() {
 }
 
 void OnlineResolveDialog::OnHidePrivacy() {
-  if (privacy_label_ != nullptr) {
-    privacy_label_->hide();
-  }
-  if (privacy_hide_button_ != nullptr) {
-    privacy_hide_button_->hide();
-  }
+  const bool show = privacy_label_->isHidden();
+  privacy_label_->setVisible(show);
+  privacy_hide_button_->setText(show ? QStringLiteral("收起隐私说明") : QStringLiteral("查看隐私说明"));
+  AdjustToContent();
 }
 
 void OnlineResolveDialog::EnsureQrController() {
@@ -1244,7 +1286,7 @@ QString OnlineResolveDialog::PrivacyNoticeTextForTest() const {
   return privacy_label_ == nullptr ? QString() : privacy_label_->text();
 }
 
-void OnlineResolveDialog::HidePrivacyNoticeForTest() { OnHidePrivacy(); }
+void OnlineResolveDialog::TogglePrivacyNoticeForTest() { OnHidePrivacy(); }
 
 void OnlineResolveDialog::SetAuthTimeoutForTest(int timeout_ms) {
   auth_timeout_ms_ = std::clamp(timeout_ms, 100, 10000);

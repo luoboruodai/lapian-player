@@ -146,6 +146,8 @@ void OnlineAuthTestRunner::Run() {
   QFile::remove(credential_path);
   dialog_->SetCredentialPathForTest(credential_path);
 
+  Check(QStringLiteral("privacy-collapsed"), !dialog_->PrivacyNoticeVisibleForTest());
+  dialog_->TogglePrivacyNoticeForTest();
   Check(QStringLiteral("privacy-visible"), dialog_->PrivacyNoticeVisibleForTest());
   const QString privacy = dialog_->PrivacyNoticeTextForTest();
 #ifdef _WIN32
@@ -165,7 +167,7 @@ void OnlineAuthTestRunner::Run() {
   // 打开对话框构造了 WinHttpClient 对象，但不应加载 winhttp.dll（O9 懒加载）。
   Check(QStringLiteral("open-no-winhttp"),
         !lapian::online::WinHttpClient::LibraryLoadedForTest());
-  dialog_->HidePrivacyNoticeForTest();
+  dialog_->TogglePrivacyNoticeForTest();
   Check(QStringLiteral("privacy-hidden"), !dialog_->PrivacyNoticeVisibleForTest());
 
   // 非法输入：0 nav / 0 view（O1-A2 + O8-A4）。

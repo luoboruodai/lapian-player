@@ -95,25 +95,17 @@ StageStack::StageStack(QWidget* parent) : QStackedWidget(parent) {
     outer->setContentsMargins(24, 24, 24, 24);
     outer->setSpacing(12);
     outer->addStretch(1);
-    empty_title_ = new QLabel(QStringLiteral("把片子拖进来，或从这里打开"),
+    empty_title_ = new QLabel(QStringLiteral("拖入影片"),
                               empty_page_);
     empty_title_->setObjectName(QStringLiteral("v2EmptyTitle"));
     empty_title_->setAlignment(Qt::AlignCenter);
     empty_title_->setFont(lapian::ui::UiFont(15.0, QFont::DemiBold));
     outer->addWidget(empty_title_);
 
-    auto* hint = new QLabel(
-        QStringLiteral("保证档：1080p · H.264/H.265 · 8-bit SDR · ≤60fps · 本地零网络"),
-        empty_page_);
-    hint->setObjectName(QStringLiteral("v2EmptyHint"));
-    hint->setAlignment(Qt::AlignCenter);
-
-    outer->addWidget(hint);
-
     auto* row = new QHBoxLayout();
     row->setSpacing(8);
     row->addStretch(1);
-    empty_open_ = new QPushButton(QStringLiteral("打开本地文件"), empty_page_);
+    empty_open_ = new QPushButton(QStringLiteral("打开文件"), empty_page_);
     empty_open_->setObjectName(QStringLiteral("v2EmptyOpen"));
 
     empty_open_->setFocusPolicy(Qt::NoFocus);
@@ -181,7 +173,7 @@ StageStack::StageStack(QWidget* parent) : QStackedWidget(parent) {
     outer->setContentsMargins(24, 24, 24, 24);
     outer->setSpacing(10);
     outer->addStretch(1);
-    error_title_ = new QLabel(QStringLiteral("这条打不开"), error_page_);
+    error_title_ = new QLabel(QStringLiteral("无法打开影片"), error_page_);
     error_title_->setObjectName(QStringLiteral("v2ErrorTitle"));
     error_title_->setAlignment(Qt::AlignCenter);
     error_title_->setFont(lapian::ui::UiFont(15.0, QFont::DemiBold));

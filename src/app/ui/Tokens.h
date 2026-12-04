@@ -100,17 +100,17 @@ struct Tokens {
   const char* name = "regular";
 
   // 固定栏（逻辑 px）
-  int appbar = 38;     // 顶栏
+  int appbar = 42;     // 顶栏
   int banner = 26;     // 横幅槽（出现时才占位）
   int transport = 46;  // Transport
   int timeline = 132;  // 时间轴面板默认高
-  int timeline_head = 26;
+  int timeline_head = 30;
   int status = 24;  // 状态栏
-  int margin = 6;   // 工作区外边距（四边）
+  int margin = 0;   // 工作区外边距（四边）
   int handle = 6;   // QSplitter handle 宽
 
   // 控件
-  int btn = 26;     // 普通图标/文字按钮
+  int btn = 28;     // 普通图标/文字按钮
   int chip = 20;    // 顶栏 chip
   int play = 34;    // 播放按钮高
   int readout = 26; // 时间码主读数高
@@ -124,11 +124,11 @@ struct Tokens {
   int row_work = 15;
 
   // 面板
-  int inspector = 304;
+  int inspector = 320;
   int inspector_min = 220;
   int inspector_max = 560;
   int inspector_collapsed = 44;
-  int inspector_head = 26;
+  int inspector_head = 36;
   int inspector_foot = 22;  // 页脚（存储位置）高度
   int timeline_min = 96;
   int timeline_max = 340;
@@ -141,8 +141,8 @@ struct Tokens {
   double fs_body = 12.0;
   double fs_title = 13.0;
   double fs_card = 15.0;
-  double fs_readout = 26.0;
-  double fs_readout_sm = 22.0;
+  double fs_readout = 20.0;
+  double fs_readout_sm = 18.0;
 
   // 固定栏合计（画面区 = 客户区高 − 固定合计）。
   int FixedTotal() const {
@@ -164,7 +164,7 @@ inline Tokens MakeTokens(Density density) {
       t.timeline = 112;
       t.timeline_head = 24;
       t.status = 22;
-      t.margin = 4;
+      t.margin = 0;
       t.btn = 24;
       t.chip = 18;
       t.play = 30;
@@ -183,7 +183,7 @@ inline Tokens MakeTokens(Density density) {
       t.timeline = 96;
       t.timeline_head = 0;  // dense 档时间轴无头（3B 把数值移到 Transport 副行）
       t.status = 20;
-      t.margin = 4;
+      t.margin = 0;
       t.btn = 22;
       t.chip = 18;
       t.play = 28;
@@ -202,8 +202,7 @@ inline Tokens MakeTokens(Density density) {
 inline Tokens TokensFor(Density density) { return MakeTokens(density); }
 
 // ---- 色值（规划 §4.2 语义色；无 Qt 依赖，Theme 转 QColor）----
-// accent/text/text-dim/text-meta/text-mute 的对比度按 WCAG 手算，见规划 §4.2；
-// text-mute 只用于禁用/装饰，不得承载信息（M2）。
+// 黑色工作台。常规文字用 Text、TextDim 或 TextMeta。
 inline constexpr const char* kColorSurface = "#17171a";
 inline constexpr const char* kColorSurface2 = "#1c1c20";
 inline constexpr const char* kColorSurface3 = "#23232a";
@@ -229,13 +228,12 @@ inline constexpr const char* kColorCache = "#a6d8c4";
 inline constexpr const char* kColorCacheBg = "#14211d";
 inline constexpr const char* kColorCacheBorder = "#2c4a40";
 inline constexpr const char* kColorWave = "#6f9df0";
-// 原型 plan.html 的容器层级（`:root --bg/--panel/--panel-2/--panel-3`）：
-// 应用底色比面板更暗，面板 = 带 1px 边框 + 4px 圆角的"卡片"。
+// 窗底、工具条和次要状态背景。
 inline constexpr const char* kColorAppBg = "#0e0e10";
 inline constexpr const char* kColorChipBg = "#1a1a1f";
 inline constexpr const char* kColorKbdBg = "#1e1e24";
 inline constexpr const char* kColorKbdBorder = "#34343d";
-// accent 18% / 35% 与面板底混合后的实色（QSS 里避免 rgba 依赖）。
+// 选中项的平面填色和焦点边线。
 inline constexpr const char* kColorAccentOnBg = "#232c40";
 inline constexpr const char* kColorAccentOnBorder = "#3c4d75";
 

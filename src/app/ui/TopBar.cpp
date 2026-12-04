@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QEnterEvent>
 #include <QFontMetrics>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
@@ -28,86 +29,45 @@ QColor DimColor() { return lapian::ui::Color(lapian::ui::kColorTextDim); }
 
 namespace lapian::ui {
 
-TopActionChip::TopActionChip(GlyphId glyph, const QString& text,
-                             const QString& kbd, QWidget* parent)
-    : QWidget(parent) {
-  setObjectName(text == QStringLiteral("打开") ? QStringLiteral("v2OpenButton")
-                                               : QStringLiteral("v2OnlineButton"));
+TopActionChip::TopActionChip(GlyphId glyph, const QString& text, const QString& objectName, QWidget* parent)
+    : QToolButton(parent) {
+  setObjectName(objectName);
+  setAccessibleName(text);
+  setProperty("topCommand", true);
+  setAutoRaise(true);
+  setFocusPolicy(Qt::TabFocus);
   setCursor(Qt::PointingHandCursor);
-  setFocusPolicy(Qt::NoFocus);
-  lapian::ui::SetStyledBackground(this);
-
   auto* row = new QHBoxLayout(this);
-  row->setContentsMargins(6, 0, 6, 0);
+  row->setContentsMargins(7, 0, 7, 0);
   row->setSpacing(5);
-
   icon_ = new QLabel(this);
-  icon_->setObjectName(QStringLiteral("v2ActionIcon"));
   icon_->setFixedSize(16, 16);
-  icon_->setPixmap(lapian::ui::GlyphPixmap(glyph, 16, DimColor()));
-  row->addWidget(icon_, 0, Qt::AlignVCenter);
-
+  icon_->setPixmap(GlyphPixmap(glyph, 16, DimColor()));
   text_ = new QLabel(text, this);
-  text_->setFont(lapian::ui::UiFont(12.0));
-  row->addWidget(text_, 0, Qt::AlignVCenter);
-
-  if (!kbd.isEmpty()) {
-    kbd_ = new QLabel(kbd, this);
-    kbd_->setObjectName(QStringLiteral("v2KbdBadge"));
-    kbd_->setFont(lapian::ui::MonoFont(9.0));
-    kbd_->setContentsMargins(3, 2, 3, 2);
-    lapian::ui::SetStyledBackground(kbd_);
-    row->addWidget(kbd_, 0, Qt::AlignVCenter);
+  text_->setFont(UiFont(12));
+  for (auto* label : {icon_, text_}) {
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    row->addWidget(label, 0, Qt::AlignVCenter);
   }
   setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+  connect(this, &QToolButton::clicked, this, [this] { if (action_) action_->trigger(); });
 }
 
+QSize TopActionChip::sizeHint() const { return layout()->sizeHint(); }
+
 void TopActionChip::SetAction(QAction* action) {
+  if (action_) disconnect(action_, nullptr, this, nullptr);
   action_ = action;
-  if (action_ != nullptr) {
-    connect(action_, &QAction::changed, this, [this]() { RefreshEnabled(); });
+  if (action_) {
+    setToolTip(action_->toolTip() + QStringLiteral("  ") + action_->shortcut().toString(QKeySequence::NativeText));
+    connect(action_, &QAction::changed, this, [this] { RefreshEnabled(); });
   }
   RefreshEnabled();
 }
 
 void TopActionChip::RefreshEnabled() {
-  const bool enabled = action_ == nullptr || action_->isEnabled();
-  if (isEnabled() != enabled) {
-    setEnabled(enabled);
-    setCursor(enabled ? Qt::PointingHandCursor : Qt::ArrowCursor);
-  }
-}
-
-void TopActionChip::mousePressEvent(QMouseEvent* event) {
-  if (event != nullptr && event->button() == Qt::LeftButton && isEnabled()) {
-    pressed_ = true;
-    event->accept();
-    return;
-  }
-  QWidget::mousePressEvent(event);
-}
-
-void TopActionChip::mouseReleaseEvent(QMouseEvent* event) {
-  if (event != nullptr && event->button() == Qt::LeftButton && pressed_) {
-    pressed_ = false;
-    if (rect().contains(event->position().toPoint()) && action_ != nullptr &&
-        action_->isEnabled()) {
-      action_->trigger();
-      event->accept();
-      return;
-    }
-  }
-  QWidget::mouseReleaseEvent(event);
-}
-
-void TopActionChip::enterEvent(QEnterEvent* event) {
-  QWidget::enterEvent(event);
-  update();
-}
-
-void TopActionChip::leaveEvent(QEvent* event) {
-  QWidget::leaveEvent(event);
-  update();
+  setEnabled(action_ && action_->isEnabled());
+  setCursor(isEnabled() ? Qt::PointingHandCursor : Qt::ArrowCursor);
 }
 
 }  // namespace lapian::ui
@@ -117,16 +77,8 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent) {
   lapian::ui::SetStyledBackground(this);
 
   auto* row = new QHBoxLayout(this);
-  row->setContentsMargins(8, 0, 8, 0);
-  row->setSpacing(6);
-
-  // 文件：小图标 + 文件名（13px 半粗）。不设品牌区（规划 D2）。
-  file_icon_ = new QLabel(this);
-  file_icon_->setObjectName(QStringLiteral("v2FileIcon"));
-  file_icon_->setFixedSize(16, 16);
-  file_icon_->setPixmap(lapian::ui::GlyphPixmap(lapian::ui::GlyphId::kPanel, 15,
-                                                DimColor()));
-  row->addWidget(file_icon_, 0, Qt::AlignVCenter);
+  row->setContentsMargins(12, 0, 12, 0);
+  row->setSpacing(8);
 
   // 占位：真正的 infoFile 标签由 AdoptFileLabel 塞进 v2FileLabel 容器。
   auto* file_holder = new QWidget(this);
@@ -153,12 +105,6 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent) {
   auto* spec_layout = new QHBoxLayout(spec_chip);
   spec_layout->setContentsMargins(7, 0, 7, 0);
   spec_layout->setSpacing(4);
-  auto* spec_icon = new QLabel(spec_chip);
-  spec_icon->setObjectName(QStringLiteral("v2SpecIcon"));
-  spec_icon->setFixedSize(12, 12);
-  spec_icon->setPixmap(
-      lapian::ui::GlyphPixmap(lapian::ui::GlyphId::kFilter, 12, DimColor()));
-  spec_layout->addWidget(spec_icon, 0, Qt::AlignVCenter);
   // 3D：规格标签由 TopBar 自己建（原 InfoBar 的 infoFormat 对象在 3D 删除）。
   auto* spec_label = new QLabel(spec_chip);
   spec_label->setObjectName(QStringLiteral("infoFormat"));
@@ -168,7 +114,6 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent) {
   spec_label_ = spec_label;
   row->addWidget(spec_chip, 0, Qt::AlignVCenter);
   spec_chip_ = spec_chip;
-  spec_icon_ = spec_icon;
 
   // 模式 chip：icon + 文字，颜色+文字双编码（P6）。
   auto* mode_chip = new QWidget(this);
@@ -210,17 +155,19 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent) {
 
   row->addStretch(0);
 
-  open_chip_ = new lapian::ui::TopActionChip(
-      lapian::ui::GlyphId::kOpen, QStringLiteral("打开"),
-      QStringLiteral("Ctrl+O"), this);
-  open_chip_->setToolTip(QStringLiteral("打开本地文件（Ctrl+O）"));
-  row->addWidget(open_chip_, 0, Qt::AlignVCenter);
-
-  online_chip_ = new lapian::ui::TopActionChip(
-      lapian::ui::GlyphId::kOnline, QStringLiteral("在线"),
-      QStringLiteral("Ctrl+U"), this);
-  online_chip_->setToolTip(QStringLiteral("在线打开（Ctrl+U）"));
-  row->addWidget(online_chip_, 0, Qt::AlignVCenter);
+  using lapian::ui::GlyphId;
+  using lapian::ui::TopActionChip;
+  open_chip_ = new TopActionChip(GlyphId::kOpen, QStringLiteral("打开"), QStringLiteral("v2OpenButton"), this);
+  online_chip_ = new TopActionChip(GlyphId::kOnline, QStringLiteral("在线"), QStringLiteral("v2OnlineButton"), this);
+  report_button_ = new TopActionChip(GlyphId::kReport, QStringLiteral("报告"), QStringLiteral("v2ReportButton"), this);
+  report_button_->setAccessibleName(QStringLiteral("拉片报告"));
+  row->insertWidget(0, open_chip_, 0, Qt::AlignVCenter);
+  row->insertWidget(1, online_chip_, 0, Qt::AlignVCenter);
+  auto* separator = new QFrame(this);
+  separator->setObjectName(QStringLiteral("commandDivider"));
+  separator->setFixedSize(1, 16);
+  row->insertWidget(2, separator, 0, Qt::AlignVCenter);
+  row->addWidget(report_button_, 0, Qt::AlignVCenter);
 
   help_button_ = new QToolButton(this);
   help_button_->setObjectName(QStringLiteral("v2HelpButton"));
@@ -246,13 +193,10 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent) {
   SetMode(QStringLiteral("未打开"), ModeKind::kNeutral);
 }
 
-void TopBar::BindActions(QAction* open, QAction* online) {
-  if (open_chip_ != nullptr) {
-    open_chip_->SetAction(open);
-  }
-  if (online_chip_ != nullptr) {
-    online_chip_->SetAction(online);
-  }
+void TopBar::BindActions(QAction* open, QAction* online, QAction* report) {
+  open_chip_->SetAction(open);
+  online_chip_->SetAction(online);
+  report_button_->SetAction(report);
 }
 
 void TopBar::SetOnlineFpsBadge(const QString& text, bool warn) {
@@ -455,6 +399,7 @@ void TopBar::ApplyTokens(const lapian::ui::Tokens& tokens) {
     open_chip_->setFixedHeight(tokens.btn);
   }
   if (online_chip_ != nullptr) {
+    report_button_->setFixedHeight(tokens.btn);
     online_chip_->setFixedHeight(tokens.btn);
   }
   if (help_button_ != nullptr) {

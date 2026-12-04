@@ -3,10 +3,13 @@
 #include <QApplication>
 #include <QFontDatabase>
 #include <QPalette>
+#include <QStyleHints>
 #include <QStringList>
 #include <QWidget>
 
 #include "app/ui/Tokens.h"
+#include "app/report/ReportDraftStyle.h"
+#include "app/report/ReportWorkspaceStyle.h"
 
 namespace lapian::ui {
 namespace {
@@ -28,7 +31,8 @@ QColor Color(const char* hex) { return QColor(QLatin1String(hex)); }
 
 QFont UiFont(double pixel_size, int weight) {
   static const QString family =
-      FontFamilyOrFallback({QStringLiteral("Microsoft YaHei UI"),
+      FontFamilyOrFallback({QStringLiteral("PingFang SC"),
+                            QStringLiteral("Microsoft YaHei UI"),
                             QStringLiteral("Microsoft YaHei"),
                             QStringLiteral("Segoe UI")});
   QFont font;
@@ -42,7 +46,7 @@ QFont UiFont(double pixel_size, int weight) {
 
 QFont MonoFont(double pixel_size, int weight) {
   static const QString family =
-      FontFamilyOrFallback({QStringLiteral("Consolas"),
+      FontFamilyOrFallback({QStringLiteral("Menlo"), QStringLiteral("Consolas"),
                             QStringLiteral("Cascadia Mono"),
                             QStringLiteral("Cascadia Code")});
   QFont font;
@@ -73,15 +77,13 @@ QString GlobalStyleSheet() {
   // MonoFont 用 setPixelSize 按令牌下发（规划 §4.7），避免 QSS 覆盖控件字体、
   // 也避免换档位时重新拼样式表。
   //
-  // 容器层级照 docs/ui-v2-proto/plan.html：应用底色 #0e0e10 更暗，
-  // 画面/时间轴/检查器是"面板卡片"（#17171a + 1px #2b2b33 + 4px 圆角）。
   static const char* kTemplate = R"QSS(
 QWidget { color: @text; background: transparent; }
 QMainWindow, QDialog, QMessageBox { background: @appbg; }
 #v2PlayerShell, #v2Workspace { background: @appbg; }
 #v2TopBar { background: @surface; border-bottom: 1px solid @border; }
 #v2BannerSlot { background: @surface; border-bottom: 1px solid @border; }
-#v2BannerSlot[kind="warn"] { background: #1b1a13; border-bottom-color: @warn_border; }
+#v2BannerSlot[kind="warn"] { background: @warn_bg; border-bottom-color: @warn_border; }
 #v2BannerSlot[kind="error"] { background: @err_bg; border-bottom-color: @err_border; }
 #v2BannerSlot[kind="info"] { background: @surface2; border-bottom-color: @border; }
 #infoBanner { color: @warn; }
@@ -91,20 +93,29 @@ QMainWindow, QDialog, QMessageBox { background: @appbg; }
   padding: 0 4px; }
 #infoBannerClose:hover { color: @text; background: @surface3; border-radius: 3px; }
 #v2TimelinePanel, #v2Inspector {
-  background: @surface; border: 1px solid @border; border-radius: 4px; }
-#v2VideoCard { background: @surface; border: 1px solid transparent;
-  border-radius: 4px; }
+  background: @surface; border: none; }
+#v2VideoCard { background: @surface; border: none; }
 #v2Stage, #v2StageVideo { background: #000000; }
-#v2Transport { background: transparent; border-top: 1px solid @border; }
-#v2TimelineHead { background: @surface2; border-bottom: 1px solid @border;
-  border-top-left-radius: 4px; border-top-right-radius: 4px; }
-#v2TimelineMeta, #v2WorkMeta, #v2ViewMeta { color: @text_dim; }
+#v2Transport { background: @surface; border-top: 1px solid @border; }
+#v2TimelineHead { background: @surface; border-bottom: 1px solid @surface3;
+  border-radius: 0; }
+#v2TimelineTitleText { color: @text_mute; }
 #v2MetaSlash { color: @text_mute; }
 #speedInfo { color: @text_dim; }
-#v2TransportSep { background: @border; }
-#v2OpenButton, #v2OnlineButton { border-radius: 3px; }
-#v2OpenButton:hover, #v2OnlineButton:hover { background: @surface3; }
-#v2OpenButton:disabled, #v2OnlineButton:disabled { color: @text_mute; }
+#v2TransportSep { background: @surface3; }
+QToolButton[topCommand="true"] { color: @text; background: transparent; border: 1px solid transparent;
+  border-radius: 4px; padding: 0; }
+QToolButton[topCommand="true"]:hover { background: @surface3; border-color: @border; }
+QToolButton[topCommand="true"]:pressed { background: @accent_on_bg; }
+QToolButton[topCommand="true"]:focus { border-color: @accent_on_border; }
+QToolButton[topCommand="true"]:disabled, QToolButton[topCommand="true"] QLabel:disabled { color: @text_mute; }
+QWidget[statusChip="true"] { border: 1px solid @border; background: @chipbg; border-radius: 8px; }
+QWidget[statusChip="true"] QLabel { color: @text_dim; background: transparent; border: none; }
+QWidget[statusChip="true"][tone="ready"] { background: @ok_bg; border-color: @ok_border; }
+QWidget[statusChip="true"][tone="ready"] QLabel { color: @ok; }
+QWidget[statusChip="true"][tone="busy"] { background: @accent_on_bg; border-color: @accent_on_border; }
+QWidget[statusChip="true"][tone="warn"] { background: @warn_bg; border-color: @warn_border; }
+QWidget[statusChip="true"][tone="warn"] QLabel { color: @warn; }
 #v2PlayButton { background: @accent; border-radius: 3px; border: none; }
 #v2PlayButton:hover { background: #6d9bf5; }
 #v2PlayButton:pressed { background: #4d7de0; }
@@ -112,9 +123,9 @@ QMainWindow, QDialog, QMessageBox { background: @appbg; }
 #v2ZoomIn, #v2ZoomOut, #v2ZoomFit { color: @text_dim; }
 #v2InspectorRail { background: transparent; color: @text_meta; }
 #v2InspectorHead { background: @surface2; border-bottom: 1px solid @border;
-  border-top-left-radius: 4px; border-top-right-radius: 4px; }
+  border-radius: 0; }
 #v2InspectorFooter { background: @surface2; border-top: 1px solid @border;
-  border-bottom-left-radius: 4px; border-bottom-right-radius: 4px; }
+  border-radius: 0; }
 #v2StoreText { color: @text_meta; }
 #v2StoreText[warning="true"] { color: @warn; }
 #v2MarkBadge, #v2ShotBadge { color: @text_mute; }
@@ -123,13 +134,12 @@ QMainWindow, QDialog, QMessageBox { background: @appbg; }
 #v2ShotEmpty { color: @text_meta; }
 #v2ShotNote { color: @text_mute; }
 #v2InfoTable { background: transparent; border: none; }
-#v2InfoTable::item { border-bottom: 1px dashed #232329; padding: 2px 8px; }
-#v2StageEmpty, #v2StageError, #v2StageLoading { background: #0c0c0e; }
+#v2InfoTable::item { border-bottom: 1px solid @border; padding: 2px 8px; }
+#v2StageEmpty, #v2StageError, #v2StageLoading { background: @appbg; }
 #v2EmptyTitle, #v2ErrorTitle { color: @text; }
 #v2EmptyHint, #v2ErrorReason, #v2LoadingText, #v2EmptyKbd { color: @text_meta; }
 #v2FileLabel { color: @text; }
-#v2SpecChip, #v2ModeChip { color: @text_dim; background: @chipbg;
-  border: 1px solid @border; border-radius: 10px; }
+#v2SpecChip, #v2ModeChip { color: @text_dim; background: @chipbg; border: 1px solid @border; border-radius: 10px; }
 #v2SpecChip QLabel, #v2ModeChip { color: @text_dim; }
 /* P3：清晰度入口是 chip 按钮（surface3 底 + 1px 边框 + 胶囊圆角），
    与模式 chip 同高；hover/pressed/disabled 三态。 */
@@ -189,7 +199,7 @@ QPushButton:flat { border: none; }
 #v2ErrorQuality:hover, #v2ErrorOpenLocal:hover, #v2LoadingCancel:hover {
   border-color: @accent; color: @accent; }
 QMenu { background: @surface2; border: 1px solid @border; color: @text; }
-QMenu::item { padding: 4px 18px; }
+QMenu::item { padding: 6px 20px; }
 QMenu::item:selected { background: @accent_on_bg; color: @text; }
 QMenu::item:disabled { color: @text_mute; }
 QMenu::separator { height: 1px; background: @border; margin: 4px 8px; }
@@ -262,9 +272,38 @@ QProgressBar { background: @surface2; border: 1px solid @border;
   border-radius: 2px; text-align: center; color: @text_dim; }
 QProgressBar::chunk { background: @accent; border-radius: 2px; }
 QCheckBox, QRadioButton { color: @text; }
-QGroupBox { border: 1px solid @border; border-radius: 4px; margin-top: 8px; }
-QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px;
-  color: @text_dim; }
+QGroupBox { border: 0; border-top: 1px solid @border; margin-top: 10px; padding-top: 10px; }
+QGroupBox::title { subcontrol-origin: margin; left: 0; color: @text; padding-right: 9px; }
+#commandDivider { background: @border_strong; }
+#cacheFooter, #onlineFooter { background: @surface2; border-top: 1px solid @border; }
+#cacheSettingsDialog, #onlineResolveDialog, #v2HelpDialog { background: @surface; }
+QTabWidget::tab-bar { alignment: left; }
+QTabWidget::pane { background: @surface; border: none; }
+QTabBar { background: @surface; }
+QTabBar::tab { color: @text_dim; background: @surface; border: none; border-bottom: 2px solid transparent; padding: 7px 12px; }
+QTabBar::tab:selected { color: @text; border-bottom-color: @accent; }
+QTabBar::tab:hover { background: @surface3; }
+QDialog QPushButton, QMessageBox QPushButton { padding: 4px 12px; min-height: 18px; background: @surface2; border: 1px solid @border_strong; border-radius: 4px; color: @text; }
+QDialog QPushButton:hover, QMessageBox QPushButton:hover { background: @surface3; }
+QDialog QPushButton:focus { border-color: @accent; }
+QDialog QPushButton:disabled { background: @surface; color: @text_mute; border-color: @border; }
+#cacheSaveButton, #onlineConfirmButton:enabled { color: @appbg; background: @accent; border-color: @accent; }
+QDialog QLineEdit, QDialog QSpinBox, QDialog QComboBox { background: @appbg; padding: 4px 7px; min-height: 18px; }
+QDialog QComboBox QAbstractItemView { background: @surface; border: 1px solid @border_strong; }
+#formSectionTitle { color: @text; font-weight: 600; }
+#markPanel { background: @surface; border: none; }
+#markPanel QTreeWidget { border: none; outline: none; }
+#markPanel QTreeWidget::item { padding: 5px 6px; }
+#markPanel QTreeWidget::item:selected { background: @accent_on_bg; color: @text; }
+#markEmpty, #v2ShotEmpty, #markEditorTitle { color: @text_dim; }
+#markEditor { background: @surface2; border-top: 1px solid @border; }
+#markLabelEdit, #markNoteEdit { background: @appbg; border: 1px solid @border; color: @text; padding: 5px; }
+#markWarning { color: @warn; background: @warn_bg; padding: 4px; }
+#markLabelEdit:focus, #markNoteEdit:focus { border-color: @accent; }
+#markStorage[warning="true"] { color: @warn; }
+#v2HelpDialog QLabel[keycap="true"] { color: @text; background: @appbg; border-radius: 3px; padding: 3px 8px; }
+#v2TopBar #v2ReportButton { background: @chipbg; }
+#v2TopBar #v2ReportButton:hover { background: @surface3; }
 )QSS";
   QString qss = QString::fromUtf8(kTemplate);
   struct Pair {
@@ -306,10 +345,11 @@ QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px;
   for (const Pair& pair : pairs) {
     qss.replace(QLatin1String(pair.token), QLatin1String(pair.value));
   }
-  return qss;
+  return qss + lapian::report::ReportWorkspaceStyle() + lapian::report::ReportDraftStyle();
 }
 
 void ApplyTheme(QApplication& app, bool include_style_sheet) {
+  app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
   QPalette palette;
   palette.setColor(QPalette::Window, Color(kColorAppBg));
   palette.setColor(QPalette::WindowText, Color(kColorText));
@@ -322,7 +362,7 @@ void ApplyTheme(QApplication& app, bool include_style_sheet) {
   palette.setColor(QPalette::ButtonText, Color(kColorText));
   palette.setColor(QPalette::BrightText, Color(kColorErr));
   palette.setColor(QPalette::Link, Color(kColorAccent));
-  palette.setColor(QPalette::Highlight, Color(kColorAccentOnBorder));
+  palette.setColor(QPalette::Highlight, Color(kColorAccentOnBg));
   palette.setColor(QPalette::HighlightedText, Color(kColorText));
   palette.setColor(QPalette::PlaceholderText, Color(kColorTextMute));
   // 禁用态整体压暗；text-mute 只用于这里与装饰（M2）。

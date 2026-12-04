@@ -164,7 +164,35 @@ void TestRealSample() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2) {
+    // Small bundled regression clips must decode without a hardware device.
+    lapian::media::VideoDecoder decoder;
+    lapian::media::DecodedFrameInfo frame;
+    std::string error;
+    if (!decoder.Open(argv[1], -1, false, &error)) {
+      std::fprintf(stderr, "%s\n", error.c_str());
+      return 1;
+    }
+    std::int64_t previous_pts = -1;
+    std::int64_t first_pts = -1;
+    for (int i = 0; i < 5; ++i) {
+      const bool ok = i == 0 ? decoder.DecodeFirstFrame(&frame, &error)
+                              : decoder.DecodeNextFrame(&frame, &error);
+      if (!ok || frame.width != 64 || frame.height != 64 || frame.hardware ||
+          frame.pts <= previous_pts) {
+        std::fprintf(stderr, "%s frame %d: %s\n", argv[1], i, error.c_str());
+        return 1;
+      }
+      previous_pts = frame.pts;
+      if (i == 0) first_pts = frame.pts;
+    }
+    if (!decoder.DecodeFirstFrame(&frame, &error) || frame.pts != first_pts) {
+      std::fprintf(stderr, "%s rewind: %s\n", argv[1], error.c_str());
+      return 1;
+    }
+    return 0;
+  }
   std::printf("T1.2 视频解码测试\n");
   TestMissingFile();
   TestV9Software();

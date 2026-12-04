@@ -11,13 +11,10 @@
   以及 `https://code.qt.io/cgit/qt/`（按模块 tag，例如 `v6.8.3`）。
 - 许可文本：见 `licenses/LGPL-3.0.txt` 与 `licenses/GPL-3.0.txt`。
 
-## FFmpeg 7.1.x（LGPL-2.1-or-later，最小构建）
+## FFmpeg（LGPL-2.1-or-later，最小构建）
 
-- 二进制来源：本项目 `scripts/build-ffmpeg.ps1` 从 FFmpeg 官方源码自行构建，
-  configure 选项见 `docs/deps.md`；产物不启用 GPL/Nonfree 组件。
-- 源码：`https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz`（对应版本的官方发布包）。
-- 构建配置：随发布包提供 `docs/deps.md` 中的完整 configure 选项，便于任何人用
-  相同源码复现二进制。
+- Windows 使用官方源码 `https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz`，macOS 使用 `https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz`。
+- `scripts/build-ffmpeg.ps1` 和 `scripts/build-ffmpeg-macos.sh` 分别记录完整构建参数。播放器与随附的 `lapian-clip-ffmpeg` 共用可替换的 FFmpeg 动态库。
 - 许可文本：见 `licenses/LGPL-2.1.txt`。
 
 ## SoundTouch 2.3.3（LGPL-2.1）

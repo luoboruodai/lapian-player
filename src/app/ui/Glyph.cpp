@@ -142,6 +142,27 @@ void DrawGlyph(QPainter& painter, GlyphId id, const QColor& color) {
       painter.drawRoundedRect(QRectF(2.2, 3.0, 11.6, 10.0), 1.8, 1.8);
       painter.drawLine(QPointF(10.0, 3.0), QPointF(10.0, 13.0));
       break;
+    case GlyphId::kReport:
+      painter.setPen(thin);
+      painter.setBrush(Qt::NoBrush);
+      painter.drawPolygon(Poly({{3, 1.6}, {9.7, 1.6}, {13, 5}, {13, 14.3}, {3, 14.3}}));
+      painter.drawPolyline(Poly({{9.5, 2}, {9.5, 5.2}, {12.6, 5.2}}));
+      painter.drawLine(QPointF(5.4, 8.1), QPointF(10.6, 8.1));
+      painter.drawLine(QPointF(5.4, 10.7), QPointF(9.2, 10.7));
+      break;
+    case GlyphId::kPencil:
+      painter.setPen(stroke);
+      painter.setBrush(Qt::NoBrush);
+      painter.drawPolygon(Poly({{2.6, 13.3}, {3.4, 9.8}, {10.7, 2.5}, {13.3, 5.1}, {6, 12.4}}));
+      painter.drawLine(QPointF(9.4, 3.9), QPointF(11.8, 6.3));
+      break;
+    case GlyphId::kExport:
+      painter.setPen(stroke);
+      painter.setBrush(Qt::NoBrush);
+      painter.drawLine(QPointF(8, 2), QPointF(8, 9.3));
+      painter.drawPolyline(Poly({{5.3, 6.8}, {8, 9.5}, {10.7, 6.8}}));
+      painter.drawPolyline(Poly({{2.8, 10.4}, {2.8, 13.3}, {13.2, 13.3}, {13.2, 10.4}}));
+      break;
     case GlyphId::kOpen:
       painter.setPen(stroke);
       painter.setBrush(Qt::NoBrush);
@@ -191,6 +212,18 @@ void DrawGlyph(QPainter& painter, GlyphId id, const QColor& color) {
       painter.drawEllipse(QPointF(8.0, 8.0), 5.6, 5.6);
       painter.drawLine(QPointF(8.0, 4.8), QPointF(8.0, 8.2));
       painter.drawLine(QPointF(8.0, 8.2), QPointF(10.6, 9.4));
+      break;
+    case GlyphId::kMinus:
+      painter.setPen(stroke);
+      painter.drawLine(QPointF(3.4, 8), QPointF(12.6, 8));
+      break;
+    case GlyphId::kFitWidth:
+      painter.setPen(thin);
+      painter.drawLine(QPointF(2, 3), QPointF(2, 13));
+      painter.drawLine(QPointF(14, 3), QPointF(14, 13));
+      painter.drawLine(QPointF(4, 8), QPointF(12, 8));
+      painter.drawPolyline(Poly({{6, 6}, {4, 8}, {6, 10}}));
+      painter.drawPolyline(Poly({{10, 6}, {12, 8}, {10, 10}}));
       break;
     case GlyphId::kPlus:
       painter.setPen(QPen(color, 1.8, Qt::SolidLine, Qt::RoundCap));

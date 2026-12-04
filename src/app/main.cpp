@@ -6,6 +6,8 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontInfo>
+#include <QFontMetrics>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -26,6 +28,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <climits>
 #include <cstdio>
 #include <chrono>
 #include <cmath>
@@ -68,6 +71,7 @@
 #include "app/OnlineQrTestRunner.h"
 #include "app/OnlineResolveTestRunner.h"
 #include "app/RobustTestRunner.h"
+#include "app/ui/TransportBar.h"
 #include "app/ui/Theme.h"
 
 namespace {
@@ -236,8 +240,8 @@ void RunReadoutEditTest(MainWindow& window) {
     QCoreApplication::processEvents();
     check("blur-commits", window.CurrentFrameForTest() == 42);
 
-    // M7：帧号控件在播放/暂停/拖动/全屏四态的几何（rel = 帧号中心 − Transport
-    // 中心；窗口尺寸变了也只有这个量能跨态比较）。四态都必须可见。
+    // M7：左对齐读数在播放/暂停/拖动/全屏四态保持同一 Transport 内边距。
+    // 全屏改变栏宽，故不再比较相对栏中心的位置。
     auto log_m7 = [&window, check](const char* phase, QString* baseline) {
       const QString state = window.M7StateForTest();
       std::fprintf(stderr, "T6.2 readout_m7 %s %s\n", phase,
@@ -245,17 +249,24 @@ void RunReadoutEditTest(MainWindow& window) {
       std::fflush(stderr);
       check((std::string("m7-visible-") + phase).c_str(),
             state.contains(QStringLiteral("visible=1")));
-      const int rel_pos = state.indexOf(QStringLiteral("rel="));
-      const QString rel = rel_pos < 0 ? QString() : state.mid(rel_pos);
+      auto* frame = window.findChild<QWidget*>(QStringLiteral("v2FrameNumber"));
+      auto* transport = window.findChild<QWidget*>(QStringLiteral("v2Transport"));
+      const QPoint in_transport =
+          frame != nullptr && transport != nullptr
+              ? frame->mapTo(transport, QPoint(0, 0))
+              : QPoint(-1, -1);
+      const QString anchor = QStringLiteral("%1,%2")
+                                 .arg(in_transport.x())
+                                 .arg(in_transport.y());
       if (baseline->isEmpty()) {
-        *baseline = rel;
+        *baseline = anchor;
       }
-      check((std::string("m7-rel-") + phase).c_str(), rel == *baseline);
+      check((std::string("m7-anchor-") + phase).c_str(),
+            anchor == *baseline && in_transport.x() >= 12);
     };
     QString m7_baseline;
     window.ClearFocusForTest();
-    // 固定在同一帧号（100，3 位数）比较：帧号文本宽度一变，居中块的中心就会
-    // 跟着挪几像素（那不是"位置不稳定"，是数字变宽）。
+    // 固定在同一帧号（100，3 位数）比较四态布局。
     auto goto_100 = [&window]() {
       window.GoToFrameForTest(100);
       QCoreApplication::processEvents();
@@ -329,6 +340,253 @@ void RunReadoutEditTest(MainWindow& window) {
     window.ClearLoopForTest();
     QCoreApplication::processEvents();
 
+    // 数字跨位与窗口宽度变化时，时间码和帧号都应留在同一位置。
+    auto* transport = window.findChild<TransportBar*>(
+        QStringLiteral("v2Transport"));
+    auto* frame_label = window.findChild<QLabel*>(
+        QStringLiteral("v2FrameNumber"));
+    auto* timecode_label = window.findChild<QLabel*>(
+        QStringLiteral("v2Timecode"));
+    check("transport-readouts-present",
+          transport != nullptr && frame_label != nullptr &&
+              timecode_label != nullptr);
+    if (transport != nullptr && frame_label != nullptr &&
+        timecode_label != nullptr) {
+      const QString original_total_text = transport->TotalText();
+      transport->SetTotal(lapian::core::TotalFrameCount::Exact(1234));
+      transport->SetFrame(123);
+      QCoreApplication::processEvents();
+      const int known_width = frame_label->width();
+      check("frame-pad-four", frame_label->text() == QStringLiteral("帧 0123"));
+      transport->SetFrame(9);
+      check("frame-pad-carry", frame_label->text() == QStringLiteral("帧 0009"));
+      transport->SetFrame(1000);
+      check("frame-pad-full", frame_label->text() == QStringLiteral("帧 1000"));
+      transport->SetTotal(lapian::core::TotalFrameCount::Exact(10));
+      transport->SetFrame(9);
+      check("frame-pad-two", frame_label->text() == QStringLiteral("帧 09"));
+      transport->SetTotal(lapian::core::TotalFrameCount::Unknown());
+      transport->SetFrame(123);
+      QCoreApplication::processEvents();
+      const int unknown_width = frame_label->width();
+      check("frame-unknown-unpadded",
+            frame_label->text() == QStringLiteral("帧 123"));
+      transport->SetTotal(lapian::core::TotalFrameCount::Estimated(1234));
+      transport->SetFrame(123);
+      check("frame-estimated-pad",
+            frame_label->text() == QStringLiteral("帧 0123"));
+      transport->SetTotal(lapian::core::TotalFrameCount::Exact(1234));
+      QCoreApplication::processEvents();
+      check("frame-width-known-total", known_width == frame_label->width() &&
+                                           unknown_width < known_width);
+      const QSize original_size = window.size();
+      for (const int width : {1280, 1100, 1024, 950, 900, 820}) {
+        window.resize(width, original_size.height());
+        QCoreApplication::processEvents();
+        int baseline_x = -1;
+        int baseline_width = -1;
+        bool stable = true;
+        for (const int frame : {8, 9, 10, 98, 99, 100, 999, 1000}) {
+          transport->SetFrame(frame);
+          QCoreApplication::processEvents();
+          const int x = frame_label->mapTo(transport, QPoint()).x();
+          const int readout_width = transport->readoutHost()->width();
+          if (baseline_x < 0) {
+            baseline_x = x;
+            baseline_width = readout_width;
+          }
+          stable &= x == baseline_x && readout_width == baseline_width &&
+                    frame_label->text() ==
+                        QStringLiteral("帧 %1").arg(
+                            QString::number(frame).rightJustified(
+                                4, QLatin1Char('0')));
+        }
+        const int timecode_end =
+            timecode_label->mapTo(transport, QPoint()).x() +
+            timecode_label->width();
+        const int gap = baseline_x - timecode_end;
+        auto* slash_label = window.findChild<QLabel*>(
+            QStringLiteral("v2MetaSlash"));
+        auto* total_label = window.findChild<QLabel*>(
+            QStringLiteral("v2FrameTotal"));
+        const int frame_slash_gap =
+            slash_label == nullptr ? -1
+                                   : slash_label->x() -
+                                         (frame_label->x() + frame_label->width());
+        const int slash_total_gap =
+            slash_label == nullptr || total_label == nullptr
+                ? -1
+                : total_label->x() -
+                      (slash_label->x() + slash_label->width());
+        const QFontMetrics metrics(timecode_label->font());
+        int min_digit = INT_MAX;
+        int max_digit = 0;
+        for (int digit = 0; digit <= 9; ++digit) {
+          const int advance =
+              metrics.horizontalAdvance(QChar(u'0' + digit));
+          min_digit = std::min(min_digit, advance);
+          max_digit = std::max(max_digit, advance);
+        }
+        const QImage ink_image = timecode_label->grab().toImage();
+        const QColor background = ink_image.pixelColor(0, 0);
+        int ink_right = -1;
+        for (int y = 0; y < ink_image.height(); ++y) {
+          for (int x = 0; x < ink_image.width(); ++x) {
+            const QColor pixel = ink_image.pixelColor(x, y);
+            const int difference =
+                std::abs(pixel.red() - background.red()) +
+                std::abs(pixel.green() - background.green()) +
+                std::abs(pixel.blue() - background.blue());
+            if (difference > 48) {
+              ink_right = std::max(ink_right, x);
+            }
+          }
+        }
+        const int ink_end = static_cast<int>(std::ceil(
+            (ink_right + 1) / ink_image.devicePixelRatio()));
+        const int ink_gap = timecode_label->width() - ink_end + gap;
+        const int right_edge = transport->rightHost()->mapTo(
+            transport, QPoint(transport->rightHost()->width(), 0)).x();
+        bool controls_fit = right_edge <= transport->width();
+        for (QAbstractButton* button :
+             transport->findChildren<QAbstractButton*>()) {
+          if (!button->isVisible()) {
+            continue;
+          }
+          QWidget* parent = button->parentWidget();
+          const bool fits = parent != nullptr && button->x() >= 0 &&
+                            button->x() + button->width() <= parent->width();
+          if (!fits) {
+            std::fprintf(stderr, "T6.2 clipped_button %s x=%d w=%d parent_w=%d\n",
+                         button->objectName().toUtf8().constData(), button->x(),
+                         button->width(), parent == nullptr ? -1 : parent->width());
+          }
+          controls_fit &= fits;
+        }
+        QWidget* export_button = transport->findChild<QWidget*>(
+            QStringLiteral("v2ExportClipButton"));
+        const bool export_visible =
+            export_button != nullptr && export_button->isVisible();
+        std::fprintf(stderr,
+                     "T6.2 readout_geometry width=%d tier=%s frame_x=%d box_gap=%d ink_gap=%d frame_slash=%d slash_total=%d timecode_width=%d digit_advance=%d..%d font=%s readout_width=%d right_edge=%d transport_width=%d controls_fit=%d export_visible=%d stable=%d\n",
+                     width, window.TransportTierForTest().toUtf8().constData(),
+                     baseline_x, gap, ink_gap, frame_slash_gap,
+                     slash_total_gap, timecode_label->width(),
+                     min_digit, max_digit,
+                     QFontInfo(timecode_label->font()).family().toUtf8().constData(),
+                     baseline_width, right_edge,
+                     transport->width(), controls_fit ? 1 : 0,
+                     export_visible ? 1 : 0, stable ? 1 : 0);
+        const std::string name = "digits-stable-" + std::to_string(width);
+        check(name.c_str(),
+              stable && gap >= 8 && gap <= 8 && ink_gap >= 8 &&
+              ink_gap <= 14 && frame_slash_gap >= 0 &&
+                  frame_slash_gap <= 4 && slash_total_gap >= 0 &&
+                  slash_total_gap <= 4 && min_digit == max_digit && controls_fit &&
+                  export_visible);
+      }
+      auto ink_span = [](QLabel* label) {
+        const QImage image = label->grab().toImage();
+        const QColor background = image.pixelColor(0, 0);
+        int left = image.width();
+        int right = -1;
+        for (int y = 0; y < image.height(); ++y) {
+          for (int x = 0; x < image.width(); ++x) {
+            const QColor pixel = image.pixelColor(x, y);
+            const int difference =
+                std::abs(pixel.red() - background.red()) +
+                std::abs(pixel.green() - background.green()) +
+                std::abs(pixel.blue() - background.blue());
+            if (difference > 48) {
+              left = std::min(left, x);
+              right = std::max(right, x);
+            }
+          }
+        }
+        const double dpr = image.devicePixelRatio();
+        return std::pair<int, int>{static_cast<int>(std::floor(left / dpr)),
+                                   static_cast<int>(std::ceil((right + 1) / dpr))};
+      };
+      int transition_index = 0;
+      for (const int width : {1280, 820, 1280, 1100, 820, 1280}) {
+        window.resize(width, original_size.height());
+        // 模拟清空旧片、再打开总帧数已知的新片。
+        if (transition_index == 0 || width == 1100) {
+          transport->ClearReadouts();
+          transport->SetFrameRate(lapian::core::FrameRate(30, 1), false);
+        }
+        ++transition_index;
+        transport->SetTotal(lapian::core::TotalFrameCount::Exact(
+            width == 1100 ? 2373 : 1059));
+        transport->SetFrame(width == 1100 ? 107 : 70);
+        QCoreApplication::processEvents();
+        const auto [tc_ink_left, tc_ink_end] = ink_span(timecode_label);
+        const auto [frame_ink_left, frame_ink_end] = ink_span(frame_label);
+        const int tc_x = timecode_label->mapTo(transport, QPoint()).x();
+        const int frame_x = frame_label->mapTo(transport, QPoint()).x();
+        const int ink_gap = frame_x + frame_ink_left - tc_x - tc_ink_end;
+        const int box_gap = frame_x - tc_x - timecode_label->width();
+        auto* timecode_slot = transport->findChild<QWidget*>(
+            QStringLiteral("v2TimecodeSlot"));
+        auto* meta = transport->findChild<QWidget*>(
+            QStringLiteral("v2TransportMeta"));
+        auto* total_label = transport->findChild<QLabel*>(
+            QStringLiteral("v2FrameTotal"));
+        const bool total_fits = meta != nullptr && total_label != nullptr &&
+                                total_label->mapTo(meta, QPoint()).x() +
+                                        total_label->width() <=
+                                    meta->width();
+        std::fprintf(stderr,
+                     "T6.2 readout_transition w=%d tc=%s frame=%s tc_box=%d,%d frame_box=%d,%d tc_slot=%d readout_slot=%d frame_font=%s tc_ink=%d..%d frame_ink=%d..%d box_gap=%d ink_gap=%d\n",
+                     width, timecode_label->text().toUtf8().constData(),
+                     frame_label->text().toUtf8().constData(), tc_x,
+                     timecode_label->width(), frame_x, frame_label->width(),
+                     timecode_slot == nullptr ? -1 : timecode_slot->width(),
+                     transport->readoutHost()->width(),
+                     QFontInfo(timecode_label->font()).family().toUtf8().constData(),
+                     tc_ink_left, tc_ink_end, frame_ink_left, frame_ink_end,
+                     box_gap, ink_gap);
+        check("readout-painted-gap-transition",
+              box_gap == 8 && ink_gap >= 8 && ink_gap <= 14 && total_fits &&
+                  timecode_slot != nullptr &&
+                  timecode_slot->width() == timecode_label->width() &&
+                  total_label->text() ==
+                      (width == 1100 ? QStringLiteral("2373")
+                                     : QStringLiteral("1059")) &&
+                  timecode_label->text() ==
+                      (width == 1100 ? QStringLiteral("00:00:03:17")
+                                     : QStringLiteral("00:00:02:10")) &&
+                  frame_label->text() ==
+                      (width == 1100 ? QStringLiteral("帧 0107")
+                                     : QStringLiteral("帧 0070")));
+        if (width == 820 || width == 1280) {
+          click_label();
+          check("readout-edit-after-resize",
+                edit->isVisible() && edit->width() ==
+                                         timecode_label->width());
+          send_key(Qt::Key_Escape);
+          check("readout-label-after-resize", timecode_label->isVisible());
+        }
+      }
+      window.resize(original_size);
+      QCoreApplication::processEvents();
+      bool parsed_total = false;
+      const QString original_digits = original_total_text.startsWith(
+                                          QChar(u'≈'))
+                                          ? original_total_text.mid(1)
+                                          : original_total_text;
+      const qint64 original_count = original_digits.toLongLong(&parsed_total);
+      transport->SetTotal(
+          parsed_total
+              ? (original_total_text.startsWith(QChar(u'≈'))
+                     ? lapian::core::TotalFrameCount::Estimated(original_count)
+                     : lapian::core::TotalFrameCount::Exact(original_count))
+              : (original_total_text == QStringLiteral("扫描中")
+                     ? lapian::core::TotalFrameCount::Scanning()
+                     : lapian::core::TotalFrameCount::Unknown()));
+      window.GoToFrameForTest(8);
+      QCoreApplication::processEvents();
+    }
     std::fprintf(stderr, "T6.2 readout_summary fails=%d tier=%s split=%s\n",
                  *failures, window.TransportTierForTest().toUtf8().constData(),
                  window.SplitterStateForTest().toUtf8().constData());
@@ -344,7 +602,50 @@ void RunReadoutEditTest(MainWindow& window) {
                    tip.toUtf8().constData());
     }
     std::fflush(stderr);
-    QCoreApplication::exit(*failures == 0 ? 0 : 1);
+    // 真实播放 0.6 秒，以 5ms 采样显示帧号，记录相邻帧是否跳号。
+    auto samples = std::make_shared<std::vector<qint64>>();
+    auto mismatches = std::make_shared<int>(0);
+    window.StartPlaybackForTest();
+    auto sample = std::make_shared<std::function<void(int)>>();
+    *sample = [&window, check, failures, samples, mismatches, sample](int count) {
+      auto* label = window.findChild<QLabel*>(
+          QStringLiteral("v2FrameNumber"));
+      const qint64 current = window.CurrentFrameForTest();
+      bool parsed = false;
+      const qint64 displayed = label == nullptr
+                                  ? -1
+                                  : label->text().mid(2).toLongLong(&parsed);
+      if (!parsed || displayed != current) {
+        ++(*mismatches);
+      }
+      samples->push_back(displayed);
+      if (count < 120) {
+        QTimer::singleShot(5, &window,
+                           [sample, count]() { (*sample)(count + 1); });
+        return;
+      }
+      window.TogglePlaybackForTest();
+      bool monotonic = true;
+      qint64 max_delta = 0;
+      int skipped = 0;
+      for (size_t i = 1; i < samples->size(); ++i) {
+        const qint64 delta = (*samples)[i] - (*samples)[i - 1];
+        monotonic &= delta >= 0;
+        max_delta = std::max(max_delta, delta);
+        skipped += static_cast<int>(std::max<qint64>(0, delta - 1));
+      }
+      std::fprintf(stderr,
+                   "T6.2 readout_playback first=%lld last=%lld samples=%zu mismatches=%d monotonic=%d max_delta=%lld skipped=%d\n",
+                   static_cast<long long>(samples->front()),
+                   static_cast<long long>(samples->back()), samples->size(),
+                   *mismatches, monotonic ? 1 : 0,
+                   static_cast<long long>(max_delta), skipped);
+      check("playback-readout-follows-frame",
+            *mismatches == 0 && monotonic && samples->back() > samples->front());
+      std::fprintf(stderr, "T6.2 readout_final fails=%d\n", *failures);
+      QCoreApplication::exit(*failures == 0 ? 0 : 1);
+    };
+    (*sample)(0);
   });
 }
 
@@ -4891,6 +5192,17 @@ int main(int argc, char* argv[]) {
           const QStringList problems = window.LayoutProblemsForTest();
           const QByteArray state = window.LayoutStateForTest().toUtf8();
           std::fprintf(stderr, "T6.4 dpi_state %s %s\n", phase, state.constData());
+          if (QScreen* screen = window.screen()) {
+            const QRect screen_rect = screen->geometry();
+            const QRect frame_rect = window.frameGeometry();
+            std::fprintf(stderr,
+                         "T6.4 dpi_native %s screen=%d,%d %dx%d "
+                         "frame=%d,%d %dx%d fullscreen=%d\n",
+                         phase, screen_rect.x(), screen_rect.y(),
+                         screen_rect.width(), screen_rect.height(),
+                         frame_rect.x(), frame_rect.y(), frame_rect.width(),
+                         frame_rect.height(), window.isFullScreen() ? 1 : 0);
+          }
           std::fflush(stderr);
           for (const QString& problem : problems) {
             std::fprintf(stderr, "T6.4 dpi_problem %s %s\n", phase,
@@ -4941,15 +5253,23 @@ int main(int argc, char* argv[]) {
             check("empty-banner-height", window.InfoBarHeightForTest() == 0);
           }
           window.PressFullScreenKeyForTest();
+#ifdef Q_OS_MACOS
+          // Cocoa 通过原生 Space 动画完成全屏切换；状态与几何不会同步落地。
+          constexpr int kEnterFullScreenWaitMs = 1400;
+          constexpr int kExitFullScreenWaitMs = 1200;
+#else
+          constexpr int kEnterFullScreenWaitMs = 350;
+          constexpr int kExitFullScreenWaitMs = 250;
+#endif
           QTimer::singleShot(
-              350, &window,
+              kEnterFullScreenWaitMs, &window,
               [&window, check, verify, available, failures, dpi_tag,
                dpi_empty]() {
             check("fullscreen", window.IsFullScreenForTest());
             verify(dpi_empty ? "empty-fullscreen" : "fullscreen");
             window.PressEscapeKeyForTest();
             QTimer::singleShot(
-                250, &window,
+                kExitFullScreenWaitMs, &window,
                 [&window, check, verify, available, failures, dpi_tag,
                  dpi_empty]() {
               check("exit-fullscreen", !window.IsFullScreenForTest());

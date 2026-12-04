@@ -7,7 +7,7 @@ FFMPEG_ROOT="${FFMPEG_ROOT:-$ROOT/third_party/ffmpeg/macos/ffmpeg-${FFMPEG_VERSI
 WORK="$ROOT/build/macos-package"
 OUT="$ROOT/build/macos-dist"
 CANDIDATE="$WORK/output"
-VERSION="${VERSION:-0.1.0-macos.1}"
+VERSION="${VERSION:-0.2.0}"
 APP="$WORK/Lapian.app"
 DMG_NAME="Lapian-${VERSION}-macos-arm64"
 MACDEPLOYQT="${MACDEPLOYQT:-$(brew --prefix qtbase)/bin/macdeployqt}"
@@ -28,13 +28,13 @@ fi
 rm -rf "$WORK"
 mkdir -p "$WORK" "$CANDIDATE" "$OUT"
 cp -R "$BUILD_DIR/bin/lapian.app" "$APP"
-"$MACDEPLOYQT" "$APP" -always-overwrite -verbose=1 -libpath="$(brew --prefix)/lib"
+test -x "$APP/Contents/MacOS/lapian-clip-ffmpeg"
+"$MACDEPLOYQT" "$APP" -executable="$APP/Contents/MacOS/lapian-clip-ffmpeg" -always-overwrite -verbose=1 -libpath="$(brew --prefix)/lib"
 rm -rf "$APP/Contents/Frameworks/QtQml.framework" \
   "$APP/Contents/Frameworks/QtQmlMeta.framework" \
   "$APP/Contents/Frameworks/QtQmlModels.framework" \
   "$APP/Contents/Frameworks/QtQmlWorkerScript.framework" \
-  "$APP/Contents/Frameworks/QtQuick.framework" \
-  "$APP/Contents/Frameworks/QtNetwork.framework"
+  "$APP/Contents/Frameworks/QtQuick.framework"
 rm -f "$APP/Contents/PlugIns/platforminputcontexts/libqtvirtualkeyboardplugin.dylib" \
   "$APP/Contents/PlugIns/iconengines/libqsvgicon.dylib" \
   "$APP/Contents/PlugIns/imageformats/libqpdf.dylib" \
@@ -50,6 +50,7 @@ mkdir -p "$APP/Contents/Resources/licenses/homebrew"
 copy_license() {
   cp "$(brew --prefix "$1")/$2" "$APP/Contents/Resources/licenses/homebrew/$3"
 }
+copy_license dav1d COPYING dav1d-COPYING
 copy_license openssl@4 LICENSE.txt openssl-LICENSE.txt
 copy_license libnghttp2 COPYING libnghttp2-COPYING
 copy_license libnghttp3 COPYING libnghttp3-COPYING
@@ -89,6 +90,28 @@ if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Co
   exit 1
 fi
 
+# The same signed bundle goes into the drag installer and the Installer.app package.
+# Keep existing copies at their chosen location, and allow a per-user install.
+mkdir -p "$WORK/pkg-root"
+ditto "$APP" "$WORK/pkg-root/Lapian.app"
+pkgbuild --analyze --root "$WORK/pkg-root" "$WORK/components.plist"
+/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$WORK/components.plist"
+pkgbuild --root "$WORK/pkg-root" --component-plist "$WORK/components.plist" \
+  --identifier org.happinessjo.lapian-player.pkg --version "$BASE_VERSION" \
+  --install-location /Applications "$WORK/Lapian-component.pkg"
+cat > "$WORK/Distribution.xml" <<EOF
+<installer-gui-script minSpecVersion="2">
+  <title>Lapian $BASE_VERSION</title>
+  <options customize="never" hostArchitectures="arm64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="true"/>
+  <choices-outline><line choice="app"/></choices-outline>
+  <choice id="app" visible="false"><pkg-ref id="org.happinessjo.lapian-player.pkg"/></choice>
+  <pkg-ref id="org.happinessjo.lapian-player.pkg" version="$BASE_VERSION">Lapian-component.pkg</pkg-ref>
+</installer-gui-script>
+EOF
+productbuild --distribution "$WORK/Distribution.xml" --package-path "$WORK" "$CANDIDATE/${DMG_NAME}.pkg"
+pkgutil --payload-files "$CANDIDATE/${DMG_NAME}.pkg" | grep 'Lapian.app/Contents/MacOS/lapian$' >/dev/null
+
 mkdir -p "$WORK/dmg-root"
 cp -R "$APP" "$WORK/dmg-root/Lapian.app"
 ln -s /Applications "$WORK/dmg-root/Applications"
@@ -119,7 +142,7 @@ print(f"ZIP members checked: {len(members)}")
 PY
 (
   cd "$CANDIDATE"
-  shasum -a 256 "${DMG_NAME}.dmg" "${DMG_NAME}.zip" > SHA256SUMS
+  shasum -a 256 "${DMG_NAME}.pkg" "${DMG_NAME}.dmg" "${DMG_NAME}.zip" > SHA256SUMS
 )
 
 mkdir -p "$WORK/mount"
@@ -130,10 +153,10 @@ codesign --verify --deep --strict "$WORK/mount/Lapian.app"
 hdiutil detach "$WORK/mount" >/dev/null
 trap - EXIT
 
-for suffix in dmg zip; do
+for suffix in pkg dmg zip; do
   cp "$CANDIDATE/${DMG_NAME}.$suffix" "$OUT/.${DMG_NAME}.$suffix.candidate"
   mv "$OUT/.${DMG_NAME}.$suffix.candidate" "$OUT/${DMG_NAME}.$suffix"
 done
 cp "$CANDIDATE/SHA256SUMS" "$OUT/.SHA256SUMS.candidate"
 mv "$OUT/.SHA256SUMS.candidate" "$OUT/SHA256SUMS"
-printf '%s\n' "$OUT/${DMG_NAME}.dmg" "$OUT/${DMG_NAME}.zip" "$OUT/SHA256SUMS"
+printf '%s\n' "$OUT/${DMG_NAME}.pkg" "$OUT/${DMG_NAME}.dmg" "$OUT/${DMG_NAME}.zip" "$OUT/SHA256SUMS"

@@ -531,8 +531,7 @@ void PlaybackController::Tick() {
   }
   const int rotation = session_->info().rotation.counterclockwise_degrees;
 
-  // 每 tick 最多追 32 帧；只保留“最接近 target 且未过期”的一帧，
-  // 落后 >100ms 的旧帧直接丢弃，避免把多帧过期画面连续塞给 GPU。
+  // 原速及慢放在同步容差内逐帧呈现。快放或严重滞后时，每 tick 最多追 32 帧。
   AVFrame* best_frame = nullptr;
   int best_index = 0;
   double best_seconds = 0.0;
@@ -678,6 +677,9 @@ void PlaybackController::Tick() {
     if (best_frame != nullptr) {
       best_index = frame_index;
       best_seconds = frame_seconds;
+      if (rate_ <= 1.0 && frame_index == current_frame_ + 1) {
+        break;
+      }
     }
   }
 

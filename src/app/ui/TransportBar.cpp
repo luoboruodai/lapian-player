@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QEvent>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -12,7 +13,6 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QToolButton>
-#include <QVBoxLayout>
 
 #include <algorithm>
 #include <cmath>
@@ -25,13 +25,11 @@ namespace {
 
 using lapian::ui::GlyphId;
 
-// 规划 §3.3 的四档宽度边界（按 **Transport 自身宽度**，不是视口宽）。
-// 预算是 §4.6 的 750px 全量：≥760 全保留、660–759 收音量、560–659 再收
-// A/B+速度（读数 26→22）、<560 再收首末帧/标记/截图。
-// 实测校准见交接：保留集实测 need=736（full 档），阈值留了 3% 余量。
-constexpr int kTierVolumeWidth = 760;
-constexpr int kTierAbSpeedWidth = 660;
-constexpr int kTierFirstLastWidth = 560;
+// 按 Transport 自身宽度收起按钮。导出按钮与帧号预留宽度增大了保留集，
+// 因此全量档需要更宽的空间；最窄档仍保留导出入口。
+constexpr int kTierVolumeWidth = 900;
+constexpr int kTierAbSpeedWidth = 820;
+constexpr int kTierFirstLastWidth = 700;
 
 QColor Dim() { return lapian::ui::Color(lapian::ui::kColorTextDim); }
 QColor Accent() { return lapian::ui::Color(lapian::ui::kColorAccent); }
@@ -44,7 +42,7 @@ TransportBar::TransportBar(QWidget* parent) : QWidget(parent) {
   lapian::ui::SetStyledBackground(this);
 
   auto* row = new QHBoxLayout(this);
-  row->setContentsMargins(8, 0, 8, 0);
+  row->setContentsMargins(16, 0, 12, 0);
   row->setSpacing(0);
 
   // ── 左组：首 / −1 / 播放 / +1 / 末 │ A / B │ 速度 / 静音 / 音量 ───────
@@ -123,53 +121,55 @@ TransportBar::TransportBar(QWidget* parent) : QWidget(parent) {
   row->addWidget(left_group_, 0, Qt::AlignVCenter);
   row->addStretch(1);
 
-  // ── 读数块：26px 等宽时间码（主，可点击输入）+ 帧号/总帧（次）───────
+  // ── 读数块：时间码与帧数同一行，时间码仍可点击输入 ────────────────
   readout_slot_ = new QWidget(this);
   readout_slot_->setObjectName(QStringLiteral("v2TransportReadout"));
-  auto* readout_layout = new QVBoxLayout(readout_slot_);
+  auto* readout_layout = new QHBoxLayout(readout_slot_);
   readout_layout->setContentsMargins(0, 0, 0, 0);
-  readout_layout->setSpacing(0);
+  readout_layout->setSpacing(8);
   timecode_slot_ = new QWidget(readout_slot_);
   // 名字给**标签本身**（规划 §7.7 的 v2Timecode）；外层 slot 用 v2TimecodeSlot。
   timecode_slot_->setObjectName(QStringLiteral("v2TimecodeSlot"));
   auto* timecode_layout = new QHBoxLayout(timecode_slot_);
   timecode_layout->setContentsMargins(0, 0, 0, 0);
   timecode_layout->setSpacing(0);
-  timecode_layout->addStretch(1);
-  timecode_layout->addStretch(1);
   // 3D：时间码主读数由 Transport 自己建（原 InfoBar 的标签在 3D 删除）。
   // objectName 仍是 `v2Timecode`（M5/M7 与 --readout-edit-test 依赖）。
   auto* timecode = new QLabel(QStringLiteral("--:--:--:--"), timecode_slot_);
   timecode->setObjectName(QStringLiteral("v2Timecode"));
-  timecode->setAlignment(Qt::AlignCenter);
+  timecode->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   timecode->setTextFormat(Qt::PlainText);
   timecode->setFont(lapian::ui::MonoFont(26.0, QFont::DemiBold));
   timecode->installEventFilter(this);
-  timecode_layout->insertWidget(1, timecode);
+  timecode_layout->addWidget(timecode, 0, Qt::AlignLeft | Qt::AlignVCenter);
   timecode_ = timecode;
-  readout_layout->addWidget(timecode_slot_, 0);
+  readout_layout->addWidget(timecode_slot_, 0, Qt::AlignVCenter);
   meta_slot_ = new QWidget(readout_slot_);
   meta_slot_->setObjectName(QStringLiteral("v2TransportMeta"));
   auto* meta_layout = new QHBoxLayout(meta_slot_);
   meta_layout->setContentsMargins(0, 0, 0, 0);
-  meta_layout->setSpacing(7);
-  meta_layout->addStretch(1);
+  meta_layout->setSpacing(2);
   // 3D：帧号/总帧次读数由 Transport 自己建（objectName 沿用 v2FrameNumber /
   // v2FrameTotal，--banner-test / M7 / 全屏断言依赖）。
   frame_ = new QLabel(QStringLiteral("帧 —"), meta_slot_);
   frame_->setObjectName(QStringLiteral("v2FrameNumber"));
   frame_->setMinimumWidth(0);
+  frame_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
   meta_layout->addWidget(frame_, 0, Qt::AlignVCenter);
   auto* slash = new QLabel(QStringLiteral("/"), meta_slot_);
   slash->setObjectName(QStringLiteral("v2MetaSlash"));
+  slash->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
   meta_layout->addWidget(slash, 0, Qt::AlignVCenter);
   total_ = new QLabel(meta_slot_);
   total_->setObjectName(QStringLiteral("v2FrameTotal"));
+  total_->setAccessibleName(QStringLiteral("总帧数"));
   total_->setMinimumWidth(0);
+  total_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
   meta_layout->addWidget(total_, 0, Qt::AlignVCenter);
-  readout_layout->addWidget(meta_slot_, 0);
-  row->addWidget(readout_slot_, 0, Qt::AlignVCenter);
-  row->addStretch(1);
+  readout_layout->addWidget(meta_slot_, 0, Qt::AlignVCenter);
+  row->insertWidget(0, readout_slot_, 0, Qt::AlignVCenter);
+  row->insertSpacing(1, 4);
+  row->insertStretch(1, 1);
 
   // ── 右组：缓冲槽 │ 循环 / 波形 / 标记 / 截图 / 全屏 / 检查器 ──────────
   right_group_ = new QWidget(this);
@@ -194,7 +194,7 @@ TransportBar::TransportBar(QWidget* parent) : QWidget(parent) {
   buffer_layout->addWidget(buffer_bar_, 0, Qt::AlignVCenter);
   buffer_text_ = new QLabel(buffer_slot_);
   buffer_text_->setObjectName(QStringLiteral("v2BufferText"));
-  buffer_text_->setText(QStringLiteral("已缓存 ——"));
+  buffer_text_->setText(QStringLiteral("等待缓存"));
   buffer_layout->addWidget(buffer_text_, 0, Qt::AlignVCenter);
   buffer_slot_->setVisible(false);
   right->addWidget(buffer_slot_);
@@ -218,6 +218,11 @@ TransportBar::TransportBar(QWidget* parent) : QWidget(parent) {
   mark_button_->setToolTip(QStringLiteral("在当前帧添加标记（Ctrl+M）"));
   lapian::ui::BindGlyph(mark_button_, GlyphId::kFlag, Dim(), Accent());
   right->addWidget(mark_button_);
+
+  export_button_ = MakeIconButton("v2ExportClipButton", right_group_);
+  export_button_->setToolTip(QStringLiteral("导出片段"));
+  lapian::ui::BindGlyph(export_button_, GlyphId::kExport, Dim(), Accent());
+  right->addWidget(export_button_);
 
   snap_button_ = MakeIconButton("v2SnapButton", right_group_);
   snap_button_->setToolTip(QStringLiteral("截图当前显示帧（S）"));
@@ -277,7 +282,8 @@ QWidget* TransportBar::MakeSeparator(QWidget* parent) {
 void TransportBar::BindActions(QAction* play, QAction* prev, QAction* next,
                                QAction* loop_in, QAction* loop_out,
                                QAction* loop_toggle, QAction* waveform,
-                               QAction* mark, QAction* snapshot,
+                               QAction* mark, QAction* export_clip,
+                               QAction* snapshot,
                                QAction* fullscreen, QAction* mute) {
   play_action_ = play;
   fullscreen_action_ = fullscreen;
@@ -295,6 +301,7 @@ void TransportBar::BindActions(QAction* play, QAction* prev, QAction* next,
   bind(out_button_, loop_out, GlyphId::kSetOut);
   bind(wave_button_, waveform, GlyphId::kWave);
   bind(mark_button_, mark, GlyphId::kFlag);
+  bind(export_button_, export_clip, GlyphId::kExport);
   bind(snap_button_, snapshot, GlyphId::kCamera);
   bind(mute_button_, mute, GlyphId::kVolume);
   if (full_button_ != nullptr && fullscreen != nullptr) {
@@ -367,8 +374,23 @@ void TransportBar::SetFrameRate(const lapian::core::FrameRate& rate, bool vfr) {
 }
 
 void TransportBar::SetFrame(qint64 frame_index) {
+  current_frame_index_ = frame_index;
+  const QString digits = QString::number(frame_index);
+  const int wanted_digits = total_count_.has_value()
+                                ? std::max(static_cast<int>(
+                                               QString::number(total_count_.value()).size()),
+                                           static_cast<int>(digits.size()))
+                                : static_cast<int>(digits.size());
+  if (wanted_digits != frame_digits_reserved_) {
+    frame_digits_reserved_ = wanted_digits;
+    UpdateFrameWidth();
+    UpdateReadoutWidth();
+  }
   if (auto* label = qobject_cast<QLabel*>(frame_)) {
-    label->setText(QStringLiteral("帧 %1").arg(frame_index));
+    label->setText(QStringLiteral("帧 %1").arg(
+        total_count_.has_value() && frame_index >= 0
+            ? digits.rightJustified(frame_digits_reserved_, QLatin1Char('0'))
+            : digits));
   }
   if (auto* label = qobject_cast<QLabel*>(timecode_)) {
     if (vfr_ || !rate_.valid()) {
@@ -384,8 +406,23 @@ void TransportBar::SetFrame(qint64 frame_index) {
 void TransportBar::SetTotal(const lapian::core::TotalFrameCount& total) {
   total_count_ = total;
   if (auto* label = qobject_cast<QLabel*>(total_)) {
-    label->setText(QStringLiteral("总帧数 %1")
-                       .arg(QString::fromStdString(total.Display())));
+    const QString value = QString::fromStdString(total.Display());
+    label->setText(value);
+    label->setToolTip(QStringLiteral("总帧数 %1").arg(value));
+  }
+  const int current_digits =
+      current_frame_index_ >= 0
+          ? static_cast<int>(QString::number(current_frame_index_).size())
+          : 1;
+  frame_digits_reserved_ =
+      total.has_value()
+          ? std::max(current_digits,
+                     static_cast<int>(QString::number(total.value()).size()))
+          : current_digits;
+  UpdateFrameWidth();
+  UpdateReadoutWidth();
+  if (current_frame_index_ >= 0) {
+    SetFrame(current_frame_index_);
   }
 }
 
@@ -401,7 +438,12 @@ void TransportBar::ClearReadouts() {
   }
   if (auto* label = qobject_cast<QLabel*>(total_)) {
     label->clear();
+    label->setToolTip(QString());
   }
+  current_frame_index_ = -1;
+  frame_digits_reserved_ = 1;
+  UpdateFrameWidth();
+  UpdateReadoutWidth();
 }
 
 QString TransportBar::FrameText() const {
@@ -437,6 +479,7 @@ void TransportBar::SetBufferState(bool visible, qint64 cached_bytes,
   if (!visible) {
     if (buffer_slot_->isVisible()) {
       buffer_slot_->setVisible(false);
+      UpdatePlayAlignment();
     }
     return;
   }
@@ -464,6 +507,7 @@ void TransportBar::SetBufferState(bool visible, qint64 cached_bytes,
   }
   if (!buffer_slot_->isVisible()) {
     buffer_slot_->setVisible(true);
+    UpdatePlayAlignment();
   }
 }
 
@@ -490,28 +534,96 @@ void TransportBar::ApplyReadoutFont(bool small) {
   readout_px_ = small ? tokens_.fs_readout_sm : tokens_.fs_readout;
   const double px = std::max(11.0, readout_px_);
   if (auto* label = qobject_cast<QLabel*>(timecode_)) {
-    QFont font = lapian::ui::MonoFont(px, QFont::DemiBold);
-    font.setLetterSpacing(QFont::PercentageSpacing, 104.0);
+    QFont font = lapian::ui::MonoFont(px, QFont::Medium);
+    font.setLetterSpacing(QFont::PercentageSpacing, 100.0);
     label->setFont(font);
-    label->setAlignment(Qt::AlignCenter);
+    label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    // 按实际字体字形 advance 锁定时码槽，不留与字体无关的最小宽度。
+    if (timecode_slot_ != nullptr) {
+      const QFontMetrics metrics(font);
+      int widest_digit = 0;
+      for (int digit = 0; digit <= 9; ++digit) {
+        widest_digit = std::max(
+            widest_digit, metrics.horizontalAdvance(QChar(u'0' + digit)));
+      }
+      const int width =
+          std::max({8 * widest_digit +
+                        3 * metrics.horizontalAdvance(QLatin1Char(':')),
+                    metrics.horizontalAdvance(QStringLiteral("00:00:00:00")),
+                    metrics.horizontalAdvance(QStringLiteral("88:88:88:88"))}) +
+          1;
+      label->setFixedWidth(width);
+      timecode_slot_->setFixedWidth(width);
+    }
   }
   if (readout_edit_ != nullptr) {
-    QFont font = lapian::ui::MonoFont(px, QFont::DemiBold);
-    font.setLetterSpacing(QFont::PercentageSpacing, 104.0);
+    QFont font = lapian::ui::MonoFont(px, QFont::Medium);
+    font.setLetterSpacing(QFont::PercentageSpacing, 100.0);
     readout_edit_->setFont(font);
+  }
+  UpdateReadoutWidth();
+}
+
+void TransportBar::UpdateFrameWidth() {
+  auto* label = qobject_cast<QLabel*>(frame_);
+  if (label == nullptr) {
+    return;
+  }
+  // 帧号每逢 9→10、99→100 会改变 sizeHint；预留可用位数，
+  // 让时间码后的帧号、播放键和右侧按钮在播放中保持原位。
+  const QFontMetrics metrics(label->font());
+  int widest_digit = 0;
+  for (int digit = 0; digit <= 9; ++digit) {
+    widest_digit = std::max(
+        widest_digit,
+        metrics.horizontalAdvance(QChar(u'0' + digit)));
+  }
+  const int width =
+      std::max(metrics.horizontalAdvance(QStringLiteral("帧 —")),
+               metrics.horizontalAdvance(QStringLiteral("帧 ")) +
+                   frame_digits_reserved_ * widest_digit) +
+      1;
+  if (label->minimumWidth() != width || label->maximumWidth() != width) {
+    label->setFixedWidth(width);
+  }
+}
+
+void TransportBar::UpdateReadoutWidth() {
+  if (readout_slot_ == nullptr || timecode_slot_ == nullptr ||
+      meta_slot_ == nullptr) {
+    return;
+  }
+  auto* readout_layout = qobject_cast<QHBoxLayout*>(readout_slot_->layout());
+  auto* meta_layout = qobject_cast<QHBoxLayout*>(meta_slot_->layout());
+  if (readout_layout == nullptr || meta_layout == nullptr) {
+    return;
+  }
+  // 字号切换后 QWidget::sizeHint 可能还缓存着旧值。按两个子槽的实际需求
+  // 固定读数宽度，避免布局压缩时把“帧”挤到时间码最后一位上。
+  meta_layout->invalidate();
+  const int meta_width = meta_layout->sizeHint().width();
+  if (meta_slot_->minimumWidth() != meta_width ||
+      meta_slot_->maximumWidth() != meta_width) {
+    meta_slot_->setFixedWidth(meta_width);
+  }
+  const QMargins margins = readout_layout->contentsMargins();
+  const int width = margins.left() + timecode_slot_->minimumWidth() +
+                    readout_layout->spacing() + meta_width + margins.right();
+  if (readout_slot_->minimumWidth() != width ||
+      readout_slot_->maximumWidth() != width) {
+    readout_slot_->setFixedWidth(width);
+    UpdatePlayAlignment();
   }
 }
 
 void TransportBar::ApplyTokens(const lapian::ui::Tokens& tokens) {
   tokens_ = tokens;
   setFixedHeight(tokens.transport);
-  const int tc_h = tokens.readout;
-  const int meta_h = std::max(12, tokens.transport - tokens.readout);
   if (timecode_slot_ != nullptr) {
-    timecode_slot_->setFixedHeight(tc_h);
+    timecode_slot_->setFixedHeight(tokens.transport);
   }
   if (meta_slot_ != nullptr) {
-    meta_slot_->setFixedHeight(meta_h);
+    meta_slot_->setFixedHeight(tokens.transport);
   }
   if (readout_slot_ != nullptr) {
     readout_slot_->setFixedHeight(tokens.transport);
@@ -524,9 +636,11 @@ void TransportBar::ApplyTokens(const lapian::ui::Tokens& tokens) {
   for (QWidget* widget : {frame_, total_}) {
     if (auto* label = qobject_cast<QLabel*>(widget)) {
       label->setFont(lapian::ui::UiFont(meta_px));
-      label->setAlignment(Qt::AlignCenter);
+      label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     }
   }
+  UpdateFrameWidth();
+  UpdateReadoutWidth();
   if (speed_button_ != nullptr) {
     speed_button_->setFont(
         lapian::ui::MonoFont(tokens.fs_meta + 1.0, QFont::DemiBold));
@@ -540,6 +654,7 @@ void TransportBar::ApplyTokens(const lapian::ui::Tokens& tokens) {
   }
   if (readout_edit_ != nullptr) {
     readout_edit_->setFixedHeight(tokens.input);
+    readout_edit_->move(0, (tokens.transport - tokens.input) / 2);
   }
   if (volume_ != nullptr) {
     volume_->setFixedHeight(
@@ -554,7 +669,7 @@ void TransportBar::ApplyTokens(const lapian::ui::Tokens& tokens) {
   for (QToolButton* button :
        {first_button_, prev_button_, next_button_, last_button_, in_button_,
         out_button_, mute_button_, loop_button_, wave_button_, mark_button_,
-        snap_button_, full_button_, inspector_button_}) {
+        export_button_, snap_button_, full_button_, inspector_button_}) {
     if (button == nullptr) {
       continue;
     }
@@ -566,6 +681,7 @@ void TransportBar::ApplyTokens(const lapian::ui::Tokens& tokens) {
   // 令牌变了（档位切换）：强制按新宽度/新字号重算一次。
   narrow_state_valid_ = false;
   UpdateNarrowState();
+  UpdatePlayAlignment();
 }
 
 QSize TransportBar::minimumSizeHint() const {
@@ -578,6 +694,35 @@ QSize TransportBar::minimumSizeHint() const {
 void TransportBar::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
   UpdateNarrowState();
+  UpdatePlayAlignment();
+}
+
+void TransportBar::UpdatePlayAlignment() {
+  auto* row = qobject_cast<QHBoxLayout*>(layout());
+  if (row == nullptr || readout_slot_ == nullptr || left_group_ == nullptr ||
+      right_group_ == nullptr || play_button_ == nullptr) {
+    return;
+  }
+  // row: readout, stretch, 4px gap, controls, stretch, right actions.
+  // 把播放键尽量放在画面中线；空间不足时仍由既有宽度档位收起次要按钮。
+  constexpr int kReadoutGap = 4;
+  const QMargins margins = row->contentsMargins();
+  const int fixed = margins.left() + margins.right() + kReadoutGap +
+                    readout_slot_->sizeHint().width() +
+                    left_group_->sizeHint().width() +
+                    right_group_->sizeHint().width();
+  const int spare = std::max(0, width() - fixed);
+  const int controls_before_play =
+      (!first_button_->isHidden() ? first_button_->width() + 2 : 0) +
+      prev_button_->width() + 2;
+  const int play_center_without_stretch =
+      margins.left() + readout_slot_->sizeHint().width() + kReadoutGap +
+      controls_before_play + play_button_->width() / 2;
+  const int before = std::clamp(width() / 2 - play_center_without_stretch, 0,
+                                spare);
+  const int before_weight = spare == 0 ? 500 : (1000 * before) / spare;
+  row->setStretch(1, before_weight);
+  row->setStretch(4, 1000 - before_weight);
 }
 
 void TransportBar::UpdateNarrowState() {
@@ -628,6 +773,15 @@ void TransportBar::UpdateNarrowState() {
   }
   if (mark_button_ != nullptr) {
     mark_button_->setVisible(!hide_mark_snap_);
+  }
+  // 最窄档保留循环和导出入口；波形、全屏仍可用 W/F 键操作。
+  for (QToolButton* button : {wave_button_, full_button_}) {
+    if (button != nullptr) {
+      button->setVisible(!hide_mark_snap_);
+    }
+  }
+  if (export_button_ != nullptr) {
+    export_button_->setVisible(true);
   }
   if (snap_button_ != nullptr) {
     snap_button_->setVisible(!hide_mark_snap_);
@@ -707,18 +861,14 @@ void TransportBar::BeginTimecodeEdit() {
   if (label == nullptr) {
     return;
   }
-  auto* layout = qobject_cast<QHBoxLayout*>(timecode_slot_->layout());
-  if (layout == nullptr) {
-    return;
-  }
   if (readout_edit_ == nullptr) {
     readout_edit_ = new QLineEdit(timecode_slot_);
     readout_edit_->setObjectName(QStringLiteral("v2ReadoutEdit"));
-    readout_edit_->setAlignment(Qt::AlignCenter);
+    readout_edit_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     readout_edit_->setFixedHeight(tokens_.input);
+    readout_edit_->move(0, (timecode_slot_->height() - tokens_.input) / 2);
     readout_edit_->setToolTip(QStringLiteral("帧号（0 基）或 HH:MM:SS:FF"));
     readout_edit_->installEventFilter(this);
-    layout->insertWidget(2, readout_edit_);
     readout_edit_->hide();
     ApplyReadoutFont(small_readout_);
   }
@@ -726,7 +876,7 @@ void TransportBar::BeginTimecodeEdit() {
     return;  // 空态：没有可跳转的会话
   }
   readout_edit_->setText(label->text());
-  readout_edit_->setFixedWidth(std::max(80, label->width()));
+  readout_edit_->setFixedWidth(std::max(80, timecode_slot_->width()));
   editing_timecode_ = true;
   label->hide();
   readout_edit_->show();

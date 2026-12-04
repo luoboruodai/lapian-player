@@ -1,3 +1,17 @@
+function(lapian_copy_clip_encoder target)
+  set(_clip_encoder "${FFMPEG_ROOT}/bin/ffmpeg${CMAKE_EXECUTABLE_SUFFIX}")
+  add_custom_command(TARGET ${target} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_clip_encoder}"
+            "$<TARGET_FILE_DIR:${target}>/lapian-clip-ffmpeg${CMAKE_EXECUTABLE_SUFFIX}"
+    VERBATIM)
+  if(WIN32)
+    file(GLOB _clip_filter_dll "${FFMPEG_ROOT}/bin/avfilter*.dll")
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_clip_filter_dll} "$<TARGET_FILE_DIR:${target}>"
+      VERBATIM)
+  endif()
+endfunction()
+
 # 复制 FFmpeg 运行时 DLL 到目标目录（构建后即可直接运行）
 function(lapian_copy_ffmpeg_dlls target)
   if(LAPIAN_FFMPEG_RUNTIME_DLLS)
@@ -145,6 +159,8 @@ target_link_libraries(lapian_mark_ui PUBLIC Qt6::Widgets lapian_marks)
 
 # T5.4 截图命名/目录回退 + display matrix 旋转；纯函数，产品与单测共用。
 add_library(lapian_snapshot STATIC
+  media/SnapshotCollection.cpp
+  media/SnapshotCollection.h
   media/SnapshotNaming.cpp
   media/SnapshotNaming.h
   app/SnapshotImage.cpp
@@ -254,10 +270,43 @@ endif()
 
 # UI v2 壳层（2026-10-26，3A；3D 起是唯一布局）：Tokens/Theme/PlayerShell/
 # PlayerSplitter/TopBar/BannerSlot/StageStack/TransportBar。
+add_library(lapian_film_analysis STATIC app/report/FilmAnalysis.cpp app/report/ReportFrameBatches.cpp
+  app/report/ReportRhythm.cpp)
+target_sources(lapian_film_analysis PRIVATE app/report/FilmScopes.cpp app/report/ReportScopePlots.cpp app/report/ReportLook.cpp app/report/ReportMotion.cpp)
+target_include_directories(lapian_film_analysis PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(lapian_film_analysis PUBLIC lapian_snapshot lapian_media lapian_audio Qt6::Gui)
+if(APPLE)
+  target_sources(lapian_film_analysis PRIVATE app/report/FilmTextMac.mm)
+  set_source_files_properties(app/report/FilmTextMac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(lapian_film_analysis PRIVATE "-framework Vision" "-framework Foundation" "-framework CoreGraphics")
+else()
+  target_sources(lapian_film_analysis PRIVATE app/report/FilmTextWin.cpp)
+  target_link_libraries(lapian_film_analysis PRIVATE windowsapp)
+endif()
+
 qt_add_executable(lapian WIN32 MACOSX_BUNDLE
   app/main.cpp
+  app/ClipExport.cpp
+  app/ClipExport.h
   app/MainWindow.cpp
   app/MainWindow.h
+  app/report/Report.h
+  app/report/ReportFrames.cpp
+  app/report/ReportFrames.h
+  app/report/ReportWindows.cpp
+  app/report/ReportWindows.h
+  app/report/ReportPdf.cpp
+  app/report/ReportDialog.cpp
+  app/report/ReportDialog.h
+  app/report/ReportMaterials.cpp
+  app/report/ReportMaterials.h
+  app/report/ReportDraftDialog.cpp
+  app/report/ReportDraftDialog.h
+  app/report/ReportModels.cpp app/report/ReportModels.h
+  app/report/ReportCredentials.cpp
+  app/report/ReportVideo.cpp
+  app/report/ReportAi.cpp
+  app/report/ReportAi.h
   $<IF:$<PLATFORM_ID:Windows>,app/GfxWidget.cpp,app/GfxWidgetMac.cpp>
   app/GfxWidget.h
   app/ui/Tokens.h
@@ -342,6 +391,10 @@ qt_add_executable(lapian WIN32 MACOSX_BUNDLE
   app/SnapshotService.cpp
   app/SnapshotService.h)
 lapian_apply_common_options(lapian)
+target_link_libraries(lapian PRIVATE Qt6::Network lapian_film_analysis)
+if(APPLE)
+  target_link_libraries(lapian PRIVATE "-framework Security" "-framework CoreFoundation")
+endif()
 target_include_directories(lapian PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(lapian PRIVATE LAPIAN_VERSION="${PROJECT_VERSION}")
 if(WIN32)
@@ -350,7 +403,7 @@ if(WIN32)
                                        lapian_mark_ui lapian_snapshot lapian_settings
                                        lapian_soak lapian_online
                                        lapian::ffmpeg
-                                       Qt6::Widgets windowscodecs ole32 psapi)
+                                       Qt6::Widgets windowscodecs ole32 psapi advapi32)
 else()
   target_link_libraries(lapian PRIVATE lapian_core lapian_media lapian_framemath
                                        lapian_timeline lapian_audio lapian_marks
@@ -370,6 +423,7 @@ if(MSVC)
   target_link_options(lapian PRIVATE "/MAP:${CMAKE_BINARY_DIR}/lapian.map")
 endif()
 
+lapian_copy_clip_encoder(lapian)
 lapian_copy_ffmpeg_dlls(lapian)
 lapian_copy_soundtouch_dll(lapian)
 lapian_set_output_dir(lapian)

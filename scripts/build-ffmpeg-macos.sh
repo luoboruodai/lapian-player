@@ -9,18 +9,23 @@ BASE="$ROOT/third_party/ffmpeg"
 ARCHIVE="$BASE/sources/ffmpeg-${VERSION}.tar.xz"
 SOURCE="$BASE/sources/ffmpeg-${VERSION}"
 BUILD="$BASE/macos/build-${VERSION}"
-INSTALL="$BASE/macos/ffmpeg-${VERSION}-minimal"
+INSTALL="${FFMPEG_ROOT:-$BASE/macos/ffmpeg-${VERSION}-minimal}"
 
 if [[ "$(uname -m)" != "arm64" ]]; then
   echo "当前发布脚本仅支持 Apple Silicon（arm64）" >&2
   exit 1
 fi
-for tool in clang make curl tar shasum; do
+for tool in clang make curl tar shasum pkg-config; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "缺少构建工具：$tool" >&2
     exit 1
   fi
 done
+
+if ! pkg-config --exists dav1d; then
+  echo "缺少 AV1 软件解码依赖：brew install dav1d pkgconf" >&2
+  exit 1
+fi
 
 mkdir -p "$BASE/sources"
 if [[ ! -f "$ARCHIVE" ]]; then
@@ -36,7 +41,7 @@ if [[ ! -f "$SOURCE/configure" ]]; then
   tar -xf "$ARCHIVE" -C "$BASE/sources"
 fi
 
-rm -rf "$BUILD" "$INSTALL"
+rm -rf "$BUILD"
 mkdir -p "$BUILD" "$INSTALL"
 cd "$BUILD"
 "$SOURCE/configure" \
@@ -50,7 +55,13 @@ cd "$BUILD"
   --disable-doc \
   --disable-network \
   --disable-avdevice \
-  --disable-avfilter \
+  --enable-ffmpeg \
+  --enable-avfilter \
+  --enable-videotoolbox \
+  --enable-encoder=h264_videotoolbox,aac \
+  --enable-bsf=setts \
+  --enable-muxer=mp4 \
+  --enable-filter=trim,atrim,settb,asettb,setpts,asetpts,scale,format,aresample,pad,transpose,hflip,vflip \
   --disable-debug \
   --disable-gpl \
   --disable-version3 \
@@ -60,9 +71,13 @@ cd "$BUILD"
   --enable-pthreads \
   --enable-pic \
   --enable-protocol=file,pipe \
-  --enable-demuxer=mov,matroska \
-  --enable-decoder=h264,hevc,vp9,av1,aac,mp3,opus,pcm_s16le,pcm_s24le,pcm_f32le,pcm_s16be,pcm_s24be,pcm_u8 \
-  --enable-parser=h264,hevc,vp9,av1,aac,opus \
+  --enable-demuxers \
+  --disable-demuxer=image2,concat,tty \
+  --enable-decoders \
+  --enable-libdav1d \
+  --disable-decoder=av1 \
+  --enable-zlib \
+  --enable-parsers \
   --enable-swscale \
   --enable-swresample
 make -j"$JOBS"

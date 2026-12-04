@@ -364,8 +364,12 @@ OnlineIndexStepInfo IncrementalOnlineIndexBuilder::Step(
       continue;
     }
     ++packets_this_step;
-    ++packet_count_;
     ++stats_.packets;
+    if (packet_->flags & AV_PKT_FLAG_DISCARD) {
+      av_packet_unref(packet_);
+      continue;
+    }
+    ++packet_count_;
 
     std::int64_t pts = packet_->pts;
     if (pts == AV_NOPTS_VALUE) {

@@ -1,7 +1,10 @@
 #include "app/MarkPanel.h"
 
+
+#include <QStyle>
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QColor>
 #include <QDir>
 #include <QEvent>
@@ -14,27 +17,100 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPoint>
+#include <QRubberBand>
 #include <QSignalBlocker>
+#include <QItemSelectionModel>
 #include <QString>
 #include <QStringList>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
 
+#include <functional>
+#include <utility>
+
 namespace {
+
+class MarkTreeWidget : public QTreeWidget {
+ public:
+  MarkTreeWidget(std::function<void()> on_selection_finished, QWidget* parent)
+      : QTreeWidget(parent),
+        on_selection_finished_(std::move(on_selection_finished)) {
+    rubber_band_ = new QRubberBand(QRubberBand::Rectangle, viewport());
+  }
+
+  bool selectingWithMouse() const { return selecting_with_mouse_; }
+
+ protected:
+  void mousePressEvent(QMouseEvent* event) override {
+    if (event->button() == Qt::LeftButton) {
+      origin_ = event->position().toPoint();
+      dragging_ = false;
+      selecting_with_mouse_ = true;
+    }
+    if (event->button() == Qt::RightButton) {
+      QTreeWidgetItem* item = itemAt(event->position().toPoint());
+      if (item != nullptr && item->isSelected()) {
+        event->accept();
+        return;
+      }
+    }
+    QTreeWidget::mousePressEvent(event);
+  }
+
+  void mouseMoveEvent(QMouseEvent* event) override {
+    if ((event->buttons() & Qt::LeftButton) == 0) {
+      QTreeWidget::mouseMoveEvent(event);
+      return;
+    }
+    const QPoint point = event->position().toPoint();
+    if (!dragging_ &&
+        (point - origin_).manhattanLength() < QApplication::startDragDistance()) {
+      return;
+    }
+    dragging_ = true;
+    const QRect area = QRect(origin_, point).normalized();
+    rubber_band_->setGeometry(area);
+    rubber_band_->show();
+    setSelection(area, QItemSelectionModel::ClearAndSelect |
+                           QItemSelectionModel::Rows);
+    event->accept();
+  }
+
+  void mouseReleaseEvent(QMouseEvent* event) override {
+    if (event->button() == Qt::LeftButton && dragging_) {
+      rubber_band_->hide();
+      dragging_ = false;
+      selecting_with_mouse_ = false;
+      on_selection_finished_();
+      event->accept();
+      return;
+    }
+    QTreeWidget::mouseReleaseEvent(event);
+    if (event->button() == Qt::LeftButton) {
+      selecting_with_mouse_ = false;
+      on_selection_finished_();
+    }
+  }
+
+ private:
+  QRubberBand* rubber_band_ = nullptr;
+  QPoint origin_;
+  bool dragging_ = false;
+  bool selecting_with_mouse_ = false;
+  std::function<void()> on_selection_finished_;
+};
 
 QString StorageSummaryText(const QString& path, bool using_fallback) {
   if (path.isEmpty()) {
-    return QStringLiteral("存储：—");
+    return QString();
   }
   const QString base = QFileInfo(path).fileName();
-  const QString where =
-      using_fallback ? QStringLiteral("%APPDATA% 回退") : QStringLiteral("sidecar");
-  const QString suffix =
-      QFileInfo(path).isFile() ? QString() : QStringLiteral("（未写入）");
-  return QStringLiteral("存储：%1 · %2%3").arg(where, base, suffix);
+  if (using_fallback) return QStringLiteral("备用位置  %1").arg(base);
+  return QFileInfo(path).isFile() ? base : QStringLiteral("%1（未写入）").arg(base);
 }
 
 QString NoteSummary(const std::string& note) {
@@ -65,33 +141,6 @@ MarkPanel::MarkPanel(QWidget* parent) : QWidget(parent) {
   setAttribute(Qt::WA_StyledBackground, true);
   setMinimumWidth(240);
   setMaximumWidth(420);
-  setStyleSheet(QStringLiteral(
-      "#markPanel { background:#18181b; border-left:1px solid #3a3a40; }"
-      "#markPanel QLabel { color:#d8d8dc; }"
-      "#markTitle { color:#f2f2f4; font-weight:600; }"
-      "#markCount { color:#a8a8b2; }"
-      "#markStorage { color:#a8a8b2; }"
-      "#markHint { color:#777781; }"
-      "#markWarning { color:#ffd37a; background:#3a2d00; border:1px solid #6b5500; "
-      "border-radius:3px; padding:3px 5px; }"
-      "#markEmpty { color:#777781; }"
-      "QTreeWidget { background:#18181b; border:0; color:#d8d8dc; "
-      "alternate-background-color:#1c1c20; outline:0; }"
-      "QTreeWidget::item { padding:3px 2px; }"
-      "QTreeWidget::item:selected { background:#2d3242; color:#ffffff; }"
-      "QHeaderView::section { background:#202024; color:#a8a8b2; border:0; "
-      "border-bottom:1px solid #3a3a40; padding:3px 4px; }"
-      "#markEditor { background:#141416; border-top:1px solid #3a3a40; }"
-      "#markEditorTitle { color:#a8a8b2; }"
-      "#markEditorHint { color:#777781; }"
-      "#markLabelEdit, #markNoteEdit { background:#101012; color:#e8e8ec; "
-      "border:1px solid #3a3a40; border-radius:3px; padding:3px 4px; "
-      "selection-background-color:#3d4a6b; }"
-      "#markLabelEdit:focus, #markNoteEdit:focus { border:1px solid #5b7bd5; }"
-      // 3C：嵌进检查器时去掉自己的边框/底色，让父面板卡片透出来。
-      "#markPanel[embedded=\"true\"] { background:transparent; border:0; }"
-      "#markPanel[embedded=\"true\"] QTreeWidget { background:transparent; }"));
-
   auto* root = new QVBoxLayout(this);
   root->setContentsMargins(10, 8, 10, 8);
   root->setSpacing(6);
@@ -127,18 +176,18 @@ MarkPanel::MarkPanel(QWidget* parent) : QWidget(parent) {
   warning_label_->hide();
   root->addWidget(warning_label_);
 
-  hint_label_ = new QLabel(QStringLiteral("Ctrl+M 添加 · Delete 删除选中"), this);
+  hint_label_ = new QLabel(QStringLiteral("拖动可选择多条标记"), this);
   hint_label_->setObjectName(QStringLiteral("markHint"));
   root->addWidget(hint_label_);
 
-  tree_ = new QTreeWidget(this);
+  tree_ = new MarkTreeWidget([this]() { LoadEditorForCurrent(); }, this);
   tree_->setObjectName(QStringLiteral("markTree"));
   tree_->setColumnCount(3);
   tree_->setHeaderLabels({QStringLiteral("帧"), QStringLiteral("标签"),
                           QStringLiteral("备注")});
   tree_->setRootIsDecorated(false);
   tree_->setUniformRowHeights(true);
-  tree_->setSelectionMode(QAbstractItemView::SingleSelection);
+  tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
   tree_->setSelectionBehavior(QAbstractItemView::SelectRows);
   tree_->setEditTriggers(QAbstractItemView::NoEditTriggers);
   tree_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -150,7 +199,7 @@ MarkPanel::MarkPanel(QWidget* parent) : QWidget(parent) {
   tree_->header()->resizeSection(1, 96);
   root->addWidget(tree_, 1);
 
-  empty_label_ = new QLabel(QStringLiteral("还没有标记\nCtrl+M 在当前帧添加"), this);
+  empty_label_ = new QLabel(QStringLiteral("暂无标记"), this);
   empty_label_->setObjectName(QStringLiteral("markEmpty"));
   empty_label_->setAlignment(Qt::AlignCenter);
   empty_label_->setWordWrap(true);
@@ -175,15 +224,12 @@ MarkPanel::MarkPanel(QWidget* parent) : QWidget(parent) {
 
   note_edit_ = new QPlainTextEdit(editor_box_);
   note_edit_->setObjectName(QStringLiteral("markNoteEdit"));
-  note_edit_->setPlaceholderText(QStringLiteral("备注（Ctrl+Enter 保存，Enter 换行）"));
+  note_edit_->setPlaceholderText(QStringLiteral("备注"));
   note_edit_->setTabChangesFocus(true);
   note_edit_->setFixedHeight(88);
   editor_layout->addWidget(note_edit_);
 
-  auto* editor_hint =
-      new QLabel(QStringLiteral("Enter 保存标签 · Ctrl+Enter 保存备注"), editor_box_);
-  editor_hint->setObjectName(QStringLiteral("markEditorHint"));
-  editor_layout->addWidget(editor_hint);
+  note_edit_->setToolTip(QKeySequence(Qt::CTRL | Qt::Key_Return).toString(QKeySequence::NativeText) + QStringLiteral(" 保存备注"));
 
   editor_box_->hide();
   root->addWidget(editor_box_);
@@ -200,12 +246,19 @@ MarkPanel::MarkPanel(QWidget* parent) : QWidget(parent) {
   addAction(delete_action_);
 
   connect(tree_, &QTreeWidget::itemClicked, this,
-          [this](QTreeWidgetItem* item, int) { ActivateItem(item); });
+          [this](QTreeWidgetItem* item, int) {
+            if (tree_->selectedItems().size() == 1 &&
+                QApplication::keyboardModifiers() == Qt::NoModifier) {
+              ActivateItem(item);
+            }
+          });
   connect(tree_, &QTreeWidget::itemActivated, this,
           [this](QTreeWidgetItem* item, int) { ActivateItem(item); });
-  connect(tree_, &QTreeWidget::currentItemChanged, this,
-          [this](QTreeWidgetItem* current, QTreeWidgetItem*) {
-            HandleCurrentChanged(current);
+  connect(tree_->selectionModel(), &QItemSelectionModel::selectionChanged,
+          this, [this]() {
+            if (!static_cast<MarkTreeWidget*>(tree_)->selectingWithMouse()) {
+              LoadEditorForCurrent();
+            }
           });
   connect(tree_, &QWidget::customContextMenuRequested, this,
           &MarkPanel::ShowContextMenu);
@@ -239,19 +292,19 @@ void MarkPanel::SetStorage(const QString& path, bool using_fallback) {
   storage_label_->setText(StorageSummaryText(path, using_fallback));
   if (path.isEmpty()) {
     storage_label_->setToolTip(QStringLiteral("尚未打开文件"));
-    storage_label_->setStyleSheet(QString());
+    storage_label_->setProperty("warning", false);
     return;
   }
   const QString detail =
       using_fallback
-          ? QStringLiteral("%1\n源视频目录不可写，已回退到 %%APPDATA%%\\拉片软件\\marks。")
+          ? QStringLiteral("%1\n源视频目录不可写，标记已使用应用数据目录。")
                 .arg(QDir::toNativeSeparators(path))
           : QStringLiteral("%1\n与视频同目录的 sidecar 文件。")
                 .arg(QDir::toNativeSeparators(path));
   storage_label_->setToolTip(detail);
-  storage_label_->setStyleSheet(using_fallback
-                                    ? QStringLiteral("color:#ffd37a;")
-                                    : QStringLiteral("color:#a8a8b2;"));
+  storage_label_->setProperty("warning", using_fallback);
+  storage_label_->style()->unpolish(storage_label_);
+  storage_label_->style()->polish(storage_label_);
 }
 
 void MarkPanel::SetWarnings(const std::vector<lapian::core::MarkWarning>& warnings) {
@@ -289,11 +342,14 @@ void MarkPanel::SelectMark(const std::string& id) {
   if (item == nullptr) {
     return;
   }
-  if (tree_->currentItem() != item) {
-    tree_->setCurrentItem(item);  // currentItemChanged -> flush + load
-  } else {
-    LoadEditorForCurrent();
+  FlushEditor();
+  {
+    const QSignalBlocker blocker(tree_->selectionModel());
+    tree_->clearSelection();
+    tree_->setCurrentItem(item);
+    item->setSelected(true);
   }
+  LoadEditorForCurrent();
   tree_->scrollToItem(item);
 }
 
@@ -317,23 +373,37 @@ void MarkPanel::SelectNearFrame(std::int64_t frame) {
   if (candidate == nullptr) {
     candidate = tree_->topLevelItem(tree_->topLevelItemCount() - 1);
   }
-  if (tree_->currentItem() != candidate) {
-    tree_->setCurrentItem(candidate);  // currentItemChanged -> flush + load
-  } else {
-    LoadEditorForCurrent();
+  FlushEditor();
+  {
+    const QSignalBlocker blocker(tree_->selectionModel());
+    tree_->clearSelection();
+    tree_->setCurrentItem(candidate);
+    candidate->setSelected(true);
   }
+  LoadEditorForCurrent();
   tree_->scrollToItem(candidate);
 }
 
 QString MarkPanel::SelectedMarkId() const {
-  QTreeWidgetItem* item = tree_->currentItem();
-  if (item == nullptr) {
+  const QList<QTreeWidgetItem*> selected = tree_->selectedItems();
+  if (selected.size() != 1) {
     return QString();
   }
-  return item->data(0, Qt::UserRole).toString();
+  return selected.front()->data(0, Qt::UserRole).toString();
 }
 
-bool MarkPanel::HasSelection() const { return tree_->currentItem() != nullptr; }
+QStringList MarkPanel::SelectedMarkIds() const {
+  QStringList ids;
+  for (QTreeWidgetItem* item : tree_->selectedItems()) {
+    const QString id = item->data(0, Qt::UserRole).toString();
+    if (!id.isEmpty()) {
+      ids.push_back(id);
+    }
+  }
+  return ids;
+}
+
+bool MarkPanel::HasSelection() const { return !tree_->selectedItems().isEmpty(); }
 
 bool MarkPanel::FlushEditor() { return CommitEditor(); }
 
@@ -395,7 +465,8 @@ void MarkPanel::SetEmbeddedMode(bool embedded) {
   }
   setProperty("embedded", embedded);
   // 属性选择器只在重新 polish 时生效：重设同一份样式表即可（只在切换时一次）。
-  setStyleSheet(styleSheet());
+  style()->unpolish(this);
+  style()->polish(this);
   if (!marks_.empty()) {
     Rebuild();  // 行配色/标签回退随嵌入模式变（选中 id 由 Rebuild 保留）
   }
@@ -405,8 +476,13 @@ void MarkPanel::SetEmbeddedMode(bool embedded) {
 QString MarkPanel::StorageSummary() const { return storage_label_->text(); }
 
 void MarkPanel::Rebuild() {
-  const QString selected = SelectedMarkId();
+  QTreeWidgetItem* current = tree_->currentItem();
+  const QString current_id = current == nullptr
+                                 ? QString()
+                                 : current->data(0, Qt::UserRole).toString();
+  const QStringList selected_ids = SelectedMarkIds();
   const QSignalBlocker blocker(tree_);
+  const QSignalBlocker selection_blocker(tree_->selectionModel());
   tree_->clear();
   for (const lapian::core::Mark& mark : marks_) {
     auto* item = new QTreeWidgetItem(tree_);
@@ -415,7 +491,7 @@ void MarkPanel::Rebuild() {
                                    Qt::AlignVCenter);
     if (embedded_) {
       // 原型 .mrow .fno：帧号 accent、Consolas 600 11px、左对齐。
-      item->setForeground(0, QColor(QStringLiteral("#5b8def")));
+      item->setForeground(0, palette().color(QPalette::Text));
       QFont frame_font;
       frame_font.setFamilies({QStringLiteral("Consolas"),
                               QStringLiteral("Cascadia Mono")});
@@ -429,10 +505,16 @@ void MarkPanel::Rebuild() {
     item->setData(0, Qt::UserRole, id);
     item->setToolTip(0, QStringLiteral("标记 %1\n双击/回车跳到该帧").arg(id));
   }
-  if (!selected.isEmpty()) {
-    QTreeWidgetItem* item = ItemForId(selected);
+  if (!current_id.isEmpty()) {
+    QTreeWidgetItem* item = ItemForId(current_id);
     if (item != nullptr) {
       tree_->setCurrentItem(item);
+    }
+  }
+  tree_->clearSelection();
+  for (const QString& id : selected_ids) {
+    if (QTreeWidgetItem* item = ItemForId(id)) {
+      item->setSelected(true);
     }
   }
 }
@@ -478,33 +560,62 @@ void MarkPanel::DeleteCurrent() {
     return;
   }
   FlushEditor();
-  QTreeWidgetItem* item = tree_->currentItem();
-  if (item == nullptr) {
+  const QStringList ids = SelectedMarkIds();
+  if (ids.isEmpty()) {
     return;
   }
-  const QString id = item->data(0, Qt::UserRole).toString();
-  if (!id.isEmpty()) {
-    emit deleteRequested(id);
+  if (ids.size() == 1) {
+    emit deleteRequested(ids.front());
+  } else {
+    emit deleteManyRequested(ids);
+  }
+}
+
+void MarkPanel::CopySelectedFrames() {
+  QStringList frames;
+  for (QTreeWidgetItem* item : tree_->selectedItems()) {
+    frames.push_back(item->text(0));
+  }
+  if (!frames.isEmpty()) {
+    QApplication::clipboard()->setText(frames.join(QLatin1Char('\n')));
   }
 }
 
 void MarkPanel::ShowContextMenu(const QPoint& pos) {
   FlushEditor();
-  const QPoint viewport_pos = tree_->viewport()->mapFrom(tree_, pos);
+  const QPoint viewport_pos = pos;
   QTreeWidgetItem* item = tree_->itemAt(viewport_pos);
   if (item == nullptr) {
     return;
   }
-  tree_->setCurrentItem(item);
+  if (!item->isSelected()) {
+    {
+      const QSignalBlocker blocker(tree_->selectionModel());
+      tree_->clearSelection();
+      tree_->setCurrentItem(item);
+      item->setSelected(true);
+    }
+    LoadEditorForCurrent();
+  }
 
   QMenu menu(this);
-  QAction* jump = menu.addAction(QStringLiteral("跳到该帧"));
+  const int selected_count = SelectedMarkIds().size();
+  QAction* jump = nullptr;
+  if (selected_count == 1) {
+    jump = menu.addAction(QStringLiteral("跳到该帧"));
+  }
+  QAction* copy = menu.addAction(QStringLiteral("复制所选帧号"));
   menu.addSeparator();
+  delete_action_->setText(selected_count > 1
+                              ? QStringLiteral("删除所选 %1 条标记").arg(selected_count)
+                              : QStringLiteral("删除标记"));
   menu.addAction(delete_action_);
   QAction* chosen =
       menu.exec(tree_->viewport()->mapToGlobal(viewport_pos));
-  if (chosen == jump) {
+  if (jump != nullptr && chosen == jump) {
     ActivateItem(item);
+  } else if (chosen == copy) {
+    CopySelectedFrames();
   }
 }
 
@@ -521,17 +632,9 @@ QTreeWidgetItem* MarkPanel::ItemForId(const QString& id) const {
   return nullptr;
 }
 
-void MarkPanel::HandleCurrentChanged(QTreeWidgetItem* current) {
-  if (current == nullptr) {
-    FlushEditor();
-    ClearEditor();
-    return;
-  }
-  LoadEditorForCurrent();
-}
-
 void MarkPanel::LoadEditorForCurrent() {
-  QTreeWidgetItem* item = tree_->currentItem();
+  const QList<QTreeWidgetItem*> selected = tree_->selectedItems();
+  QTreeWidgetItem* item = selected.size() == 1 ? selected.front() : nullptr;
   const QString id = item == nullptr ? QString() : item->data(0, Qt::UserRole).toString();
   if (id.isEmpty()) {
     FlushEditor();

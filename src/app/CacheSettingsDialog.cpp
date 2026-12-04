@@ -1,6 +1,9 @@
 #include "app/CacheSettingsDialog.h"
 
 #include <QComboBox>
+#include <QTabWidget>
+#include <QTabBar>
+#include <QTimer>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -183,7 +186,8 @@ void CacheSettingsDialog::showEvent(QShowEvent* event) {
 }
 
 void CacheSettingsDialog::BuildUi() {
-  setWindowTitle(QStringLiteral("设置 — 在线缓存"));
+  setObjectName("cacheSettingsDialog");
+  setWindowTitle(QStringLiteral("设置"));
   setMinimumWidth(640);
 
   // D3b：主体（缓存组 + 拖动预览组 + 记录/操作）放进 QScrollArea；保存/关闭
@@ -200,17 +204,35 @@ void CacheSettingsDialog::BuildUi() {
   scroll_content_ = new QWidget(scroll_area_);
   scroll_content_->setObjectName(QStringLiteral("cacheScrollContent"));
   auto* root_layout = new QVBoxLayout(scroll_content_);
-  root_layout->setContentsMargins(14, 12, 14, 12);
+  root_layout->setContentsMargins(20, 12, 20, 16);
   root_layout->setSpacing(10);
   scroll_area_->setWidget(scroll_content_);
   outer_layout->addWidget(scroll_area_, 1);
 
-  auto* intro = new QLabel(
-      QStringLiteral("在线模式会把播放数据缓存到本地。清空缓存不会删除在线标记、"
-                     "备注或截图；当前正在播放/下载的条目会保留。"),
-      this);
-  intro->setWordWrap(true);
-  root_layout->addWidget(intro);
+  auto* tabs = new QTabWidget(scroll_content_);
+  tabs->setObjectName("settingsSections");
+  tabs->tabBar()->setDrawBase(false);
+  root_layout->addWidget(tabs);
+  auto* storage_page = new QWidget(tabs);
+  auto* preview_page = new QWidget(tabs);
+  auto* storage = new QVBoxLayout(storage_page);
+  auto* preview = new QVBoxLayout(preview_page);
+  for (auto* column : {storage, preview}) {
+    column->setContentsMargins(0, 16, 0, 0);
+    column->setSpacing(16);
+    column->setAlignment(Qt::AlignTop);
+  }
+  tabs->addTab(storage_page, QStringLiteral("存储"));
+  tabs->addTab(preview_page, QStringLiteral("播放预览"));
+  auto fitPage = [this, tabs](int current) {
+    for (int i = 0; i < tabs->count(); ++i) {
+      auto* page = tabs->widget(i);
+      page->setSizePolicy(QSizePolicy::Preferred, i == current ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    }
+    if (isVisible()) QTimer::singleShot(0, this, [this] { AdjustToScreen(); });
+  };
+  fitPage(0);
+  connect(tabs, &QTabWidget::currentChanged, this, fitPage);
 
   // 缓存目录
   auto* dir_group = new QGroupBox(QStringLiteral("缓存目录"), this);
@@ -219,7 +241,7 @@ void CacheSettingsDialog::BuildUi() {
   root_edit_ = new QLineEdit(dir_group);
   root_edit_->setReadOnly(true);
   root_edit_->setObjectName(QStringLiteral("cacheRootEdit"));
-  browse_button_ = new QPushButton(QStringLiteral("更改目录..."), dir_group);
+  browse_button_ = new QPushButton(QStringLiteral("选择目录…"), dir_group);
   browse_button_->setObjectName(QStringLiteral("cacheBrowseButton"));
   default_button_ = new QPushButton(QStringLiteral("恢复默认"), dir_group);
   default_button_->setObjectName(QStringLiteral("cacheDefaultButton"));
@@ -228,8 +250,7 @@ void CacheSettingsDialog::BuildUi() {
   dir_row->addWidget(default_button_);
   dir_layout->addLayout(dir_row);
   root_hint_label_ = new QLabel(
-      QStringLiteral("更改目录不会迁移旧缓存；旧目录中的文件会原样保留，可在旧目录"
-                     "手动删除。保存后写入设置，下次启动继续生效。"),
+      QStringLiteral("更改目录后，已有缓存仍在原位置。"),
       dir_group);
   root_hint_label_->setWordWrap(true);
   dir_layout->addWidget(root_hint_label_);
@@ -237,7 +258,7 @@ void CacheSettingsDialog::BuildUi() {
   root_state_label_->setObjectName(QStringLiteral("cacheRootState"));
   root_state_label_->setWordWrap(true);
   dir_layout->addWidget(root_state_label_);
-  root_layout->addWidget(dir_group);
+  storage->addWidget(dir_group);
 
   // 配额与占用
   auto* quota_group = new QGroupBox(QStringLiteral("配额与占用"), this);
@@ -268,7 +289,7 @@ void CacheSettingsDialog::BuildUi() {
   free_label_ = new QLabel(quota_group);
   free_label_->setWordWrap(true);
   quota_layout->addWidget(free_label_);
-  root_layout->addWidget(quota_group);
+  storage->addWidget(quota_group);
 
   // D3：拖动预览（分辨率 + 缓存挡位 + 自定义 + 估算/修正提示）。
   // 与缓存目录不同：在线会话中也可编辑，保存后下次在线会话生效（不热切换）。
@@ -354,47 +375,47 @@ void CacheSettingsDialog::BuildUi() {
   preview_hint_label_->setObjectName(QStringLiteral("previewHintLabel"));
   preview_hint_label_->setWordWrap(true);
   preview_layout->addWidget(preview_hint_label_);
-  root_layout->addWidget(preview_group);
+  preview->addWidget(preview_group);
 
   // 在线记录
-  auto* records_group = new QGroupBox(QStringLiteral("在线记录（不随缓存清空）"), this);
+  auto* records_group = new QGroupBox(QStringLiteral("拉片记录"), this);
   auto* records_layout = new QVBoxLayout(records_group);
   records_label_ = new QLabel(records_group);
   records_label_->setWordWrap(true);
   records_label_->setObjectName(QStringLiteral("cacheRecordsLabel"));
   records_layout->addWidget(records_label_);
-  root_layout->addWidget(records_group);
+  storage->addWidget(records_group);
 
   session_label_ = new QLabel(this);
   session_label_->setWordWrap(true);
   session_label_->setObjectName(QStringLiteral("cacheSessionLabel"));
   session_label_->hide();
-  root_layout->addWidget(session_label_);
+  storage->addWidget(session_label_);
 
   auto* action_row = new QHBoxLayout();
   open_button_ = new QPushButton(QStringLiteral("打开缓存目录"), this);
   open_button_->setObjectName(QStringLiteral("cacheOpenButton"));
-  cleanup_button_ = new QPushButton(QStringLiteral("清理孤儿"), this);
+  cleanup_button_ = new QPushButton(QStringLiteral("清理失效缓存"), this);
   cleanup_button_->setObjectName(QStringLiteral("cacheCleanupButton"));
-  clear_button_ = new QPushButton(QStringLiteral("清空缓存..."), this);
+  clear_button_ = new QPushButton(QStringLiteral("清空缓存…"), this);
   clear_button_->setObjectName(QStringLiteral("cacheClearButton"));
   action_row->addWidget(open_button_);
   action_row->addWidget(cleanup_button_);
   action_row->addStretch(1);
   action_row->addWidget(clear_button_);
-  root_layout->addLayout(action_row);
+  storage->addLayout(action_row);
 
   // 固定 footer：状态 + 保存/关闭不随滚动内容移动（200% DPI 也一定可达）。
   footer_ = new QWidget(this);
   footer_->setObjectName(QStringLiteral("cacheFooter"));
   auto* footer_layout = new QVBoxLayout(footer_);
-  footer_layout->setContentsMargins(14, 6, 14, 12);
+  footer_layout->setContentsMargins(20, 10, 20, 10);
   footer_layout->setSpacing(8);
 
   status_label_ = new QLabel(footer_);
   status_label_->setWordWrap(true);
   status_label_->setObjectName(QStringLiteral("cacheStatusLabel"));
-  status_label_->setMinimumHeight(32);
+  status_label_->hide();
   footer_layout->addWidget(status_label_);
 
   auto* button_row = new QHBoxLayout();
@@ -404,8 +425,8 @@ void CacheSettingsDialog::BuildUi() {
   save_button_->setDefault(true);
   close_button_ = new QPushButton(QStringLiteral("关闭"), footer_);
   close_button_->setObjectName(QStringLiteral("cacheCloseButton"));
-  button_row->addWidget(save_button_);
   button_row->addWidget(close_button_);
+  button_row->addWidget(save_button_);
   footer_layout->addLayout(button_row);
   outer_layout->addWidget(footer_);
 
@@ -461,7 +482,7 @@ void CacheSettingsDialog::Refresh() {
   cleanup_button_->setEnabled(cache_ != nullptr);
   open_button_->setEnabled(cache_ != nullptr);
   clear_button_->setText(session_active_ ? QStringLiteral("清空其他缓存...")
-                                         : QStringLiteral("清空缓存..."));
+                                         : QStringLiteral("清空缓存…"));
 }
 
 void CacheSettingsDialog::SetSessionActive(bool active,
@@ -657,7 +678,7 @@ void CacheSettingsDialog::PerformCleanup() {
     SetStatus(error.isEmpty() ? QStringLiteral("清理失败") : error, true);
     return;
   }
-  SetStatus(QStringLiteral("已清理孤儿/过期缓存：%1 个条目，%2。")
+  SetStatus(QStringLiteral("已清理失效缓存/过期缓存：%1 个条目，%2。")
                 .arg(entries)
                 .arg(CacheStore::FormatBytes(removed)),
             false);
@@ -683,6 +704,7 @@ void CacheSettingsDialog::SetStatus(const QString& text, bool error) {
   }
   SetStateProperty(status_label_, error ? "error" : "ok");
   status_label_->setText(text);
+  status_label_->setVisible(!text.isEmpty());
 }
 
 QString CacheSettingsDialog::RootTextForTest() const {

@@ -1,8 +1,11 @@
 #include "app/MainWindow.h"
+#include "app/report/ReportWindows.h"
+#include "app/report/ReportFrames.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QByteArray>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QDebug>
 #include <QDesktopServices>
@@ -18,6 +21,10 @@
 #include <QFontMetrics>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QGridLayout>
+#include <QTabWidget>
+#include <QTabBar>
+#include <QDialogButtonBox>
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -33,6 +40,9 @@
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QProgressDialog>
+#include <QThread>
+#include <QTemporaryDir>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QSet>
@@ -40,6 +50,7 @@
 #include <QSlider>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QStyle>
 #include <QString>
 #include <QStringList>
 #include <QTextEdit>
@@ -76,6 +87,7 @@ extern "C" {
 }
 
 #include "app/CacheSettingsDialog.h"
+#include "app/ClipExport.h"
 #include "app/GfxWidget.h"
 #include "app/MarkPanel.h"
 #include "app/OnlineResolveDialog.h"
@@ -93,6 +105,7 @@ extern "C" {
 #include "app/ui/TimelinePanel.h"
 #include "app/ui/Theme.h"
 #include "app/ui/Tokens.h"
+#include "app/ui/Glyph.h"
 #include "app/ui/TopBar.h"
 #include "app/ui/TransportBar.h"
 #include "audio/AudioEngine.h"
@@ -105,6 +118,7 @@ extern "C" {
 #include "media/OnlinePreviewDecoder.h"
 #include "media/PathProbe.h"
 #include "media/PreviewDecoder.h"
+#include "media/SnapshotCollection.h"
 #include "media/SnapshotNaming.h"
 #include "online/CacheManager.h"
 #include "online/CacheStore.h"
@@ -114,6 +128,48 @@ extern "C" {
 #include "online/PlayUrl.h"
 
 namespace {
+
+QLabel* AddStatusTag(QWidget* group, QHBoxLayout* row, const QString& id,
+                     const QString& initialText, const QString& tooltip, lapian::ui::GlyphId glyph) {
+  using namespace lapian::ui;
+  auto* tag = new QWidget(group);
+  tag->setProperty("statusChip", true);
+  tag->setProperty("tone", "neutral");
+  tag->setObjectName(id + QStringLiteral("Tag"));
+  tag->setToolTip(tooltip);
+  SetStyledBackground(tag);
+  auto* layout = new QHBoxLayout(tag);
+  layout->setContentsMargins(7, 0, 7, 0);
+  layout->setSpacing(4);
+  auto* icon = new QLabel(tag);
+  icon->setPixmap(GlyphPixmap(glyph, 11, QColor(kColorTextDim)));
+  icon->setFixedSize(11, 11);
+  layout->addWidget(icon);
+  auto* value = new QLabel(initialText, tag);
+  value->setObjectName(id);
+  value->setFont(UiFont(11));
+  value->setToolTip(tooltip);
+  layout->addWidget(value);
+  row->addWidget(tag, 0, Qt::AlignVCenter);
+  return value;
+}
+
+void SetStatusTone(QLabel* value, const char* tone) {
+  QWidget* tag = value->parentWidget();
+  if (tag->property("tone").toByteArray() == tone) return;
+  tag->setProperty("tone", tone);
+  for (QWidget* item : {tag, static_cast<QWidget*>(value)}) {
+    item->style()->unpolish(item);
+    item->style()->polish(item);
+    item->update();
+  }
+}
+
+void SetWaveTag(QLabel* value, const QString& text, const char* tone = "neutral") {
+  value->setText(text);
+  SetStatusTone(value, tone);
+}
+
 
 // T8.3.1：启动后做一次孤儿清理，之后每 6 小时一次。延迟启动清理是为了不把
 // 首次扫描压在窗口显示/首帧路径上；测试模式由 main 关闭（见构造函数参数）。
@@ -197,6 +253,12 @@ MainWindow::MainWindow(QWidget* parent, const QString& settings_root,
   online_action_->setShortcutContext(Qt::WindowShortcut);
   connect(online_action_, &QAction::triggered, this, &MainWindow::OpenOnlineDialog);
   addAction(online_action_);
+
+  report_action_ = new QAction(QStringLiteral("编辑并导出拉片报告"), this);
+  report_action_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+E")));
+  report_action_->setEnabled(false);
+  connect(report_action_, &QAction::triggered, this, &MainWindow::ExportReviewReport);
+  addAction(report_action_);
 
   // T8.3.1：设置（在线缓存目录/配额/清空/孤儿清理）。快捷键不在 spec §3.7
   // 表内，不改变既有键位；文本输入聚焦时 Qt 仍会把 Ctrl+, 交给本 action。
@@ -319,6 +381,11 @@ MainWindow::MainWindow(QWidget* parent, const QString& settings_root,
   connect(mark_action_, &QAction::triggered, this, &MainWindow::AddMarkAtCurrentFrame);
   addAction(mark_action_);
 
+  export_clip_action_ = new QAction(QStringLiteral("导出片段"), this);
+  export_clip_action_->setEnabled(false);
+  connect(export_clip_action_, &QAction::triggered, this, &MainWindow::ExportClip);
+  addAction(export_clip_action_);
+
   // T5.4 截图：S 在按键瞬间引用当前已显示帧，编码/写盘在 SnapshotService 工作线程。
   snapshot_action_ = new QAction(QStringLiteral("截图"), this);
   snapshot_action_->setShortcut(Qt::Key_S);
@@ -347,6 +414,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& settings_root,
           });
   connect(mark_panel_, &MarkPanel::deleteRequested, this,
           [this](const QString& id) { ApplyDeleteMark(id, true); });
+  connect(mark_panel_, &MarkPanel::deleteManyRequested, this,
+          [this](const QStringList& ids) { ApplyDeleteMarks(ids, true); });
   connect(mark_panel_, &MarkPanel::markTextEdited, this,
           &MainWindow::ApplyMarkTextEdited);
 
@@ -356,6 +425,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& settings_root,
   connect(snapshots_.get(), &SnapshotService::snapshotSaved, this,
           [this](const QString& path, bool used_fallback, qint64 frame_index,
                  qint64 encode_ms) {
+            // A queued save notification may arrive after its PNG was cleaned.
+            if (!QFileInfo(path).isFile()) return;
             snapshot_saved_paths_.push_back(path);
             snapshot_last_path_ = path;
             snapshot_last_error_.clear();
@@ -469,16 +540,19 @@ MainWindow::MainWindow(QWidget* parent, const QString& settings_root,
   notice_label_->hide();
   statusBar()->addPermanentWidget(notice_label_);
 
-  audio_label_ = new QLabel(QStringLiteral("无音频"), this);
-  audio_label_->setObjectName(QStringLiteral("audioInfo"));
-  audio_label_->setToolTip(QStringLiteral("音频轨道与输出状态"));
-  statusBar()->addPermanentWidget(audio_label_);
-
-  // 3D：第 3 个指标（音频/缓存/波形）。在线缓存占用；本地显示 "缓存 —"。
-  cache_label_ = new QLabel(QStringLiteral("缓存 —"), this);
-  cache_label_->setObjectName(QStringLiteral("cacheInfo"));
-  cache_label_->setToolTip(QStringLiteral("在线缓存占用"));
-  statusBar()->addPermanentWidget(cache_label_);
+  auto* metrics = new QWidget(statusBar());
+  metrics->setObjectName(QStringLiteral("statusMetrics"));
+  auto* tags = new QHBoxLayout(metrics);
+  tags->setContentsMargins(0, 0, 6, 0);
+  tags->setSpacing(5);
+  using lapian::ui::GlyphId;
+  audio_label_ = AddStatusTag(metrics, tags, QStringLiteral("audioInfo"), QStringLiteral("无音频"),
+                              QStringLiteral("音频轨道与输出状态"), GlyphId::kVolume);
+  cache_label_ = AddStatusTag(metrics, tags, QStringLiteral("cacheInfo"), QStringLiteral("缓存 —"),
+                              QStringLiteral("在线缓存占用"), GlyphId::kFolder);
+  waveform_label_ = AddStatusTag(metrics, tags, QStringLiteral("waveformInfo"), QStringLiteral("波形：—"),
+                                 QStringLiteral("波形生成状态"), GlyphId::kWave);
+  statusBar()->addPermanentWidget(metrics);
 
   speed_label_ = new QLabel(QStringLiteral("1x"), this);
   speed_label_->setObjectName(QStringLiteral("speedInfo"));
@@ -492,11 +566,6 @@ MainWindow::MainWindow(QWidget* parent, const QString& settings_root,
       QStringLiteral("A/B 循环：I 入点 · O 出点 · L 开关 · Shift+L 清除"));
   // 3D：循环数值只在时间轴标题；对象保留（SyncLoopUi 仍写它），但不进状态栏。
   loop_label_->hide();
-
-  waveform_label_ = new QLabel(QStringLiteral("波形：—"), this);
-  waveform_label_->setObjectName(QStringLiteral("waveformInfo"));
-  waveform_label_->setToolTip(QStringLiteral("音频波形生成状态"));
-  statusBar()->addPermanentWidget(waveform_label_);
 
   volume_slider_ = new QSlider(Qt::Horizontal, this);
   volume_slider_->setObjectName(QStringLiteral("volumeSlider"));
@@ -800,12 +869,12 @@ void MainWindow::AdoptShellWidgets() {
   // 控件；设置/清晰度入口仍是 T8.3.1/T8.9 的原对象。
   top->AdoptSettingsButton(cache_settings_button_);
   top->AdoptQualityButton(quality_button_);
-  top->BindActions(open_action_, online_action_);
+  top->BindActions(open_action_, online_action_, report_action_);
 
   TransportBar* transport = shell_->transport();
   transport->BindActions(play_action_, prev_action_, next_action_,
                          loop_in_action_, loop_out_action_, loop_toggle_action_,
-                         waveform_action_, mark_action_, snapshot_action_,
+                         waveform_action_, mark_action_, export_clip_action_, snapshot_action_,
                          fullscreen_action_, mute_action_);
   if (shell_->timelinePanel() != nullptr) {
     shell_->timelinePanel()->BindActions(zoom_in_action_, zoom_out_action_);
@@ -831,6 +900,15 @@ void MainWindow::AdoptShellWidgets() {
             [this](qint64 frame, const QString&) {
               ActivateShot(static_cast<std::int64_t>(frame));
             });
+    connect(inspector, &lapian::ui::InspectorPanel::openShotFolderRequested, this,
+            [this](const QString& path) {
+              const auto folder = QFileInfo(path).absoluteDir();
+              if (!folder.exists() || !QDesktopServices::openUrl(QUrl::fromLocalFile(folder.absolutePath()))) {
+                statusBar()->showMessage(QStringLiteral("无法打开截图文件夹：%1").arg(folder.path()), 6000);
+              }
+            });
+    connect(inspector, &lapian::ui::InspectorPanel::deleteShotsRequested, this,
+            &MainWindow::DeleteInspectorShots);
     connect(inspector, &lapian::ui::InspectorPanel::tabChanged, this, [this](int tab) {
       // 切到“截图”页时再扫目录（不在打开/拖动路径上做 IO）。
       if (tab == static_cast<int>(lapian::ui::InspectorPanel::Tab::kShots)) {
@@ -873,13 +951,9 @@ void MainWindow::UpdateDensity() {
         statusBar()->maximumHeight() != status_h) {
       statusBar()->setFixedHeight(status_h);
     }
-    const int widget_h = std::max(12, status_h - 2);
-    const std::vector<QWidget*> widgets = {
-        notice_label_, audio_label_, cache_label_, waveform_label_};
-    for (QWidget* widget : widgets) {
-      if (widget != nullptr && widget->parentWidget() == statusBar()) {
-        widget->setMaximumHeight(widget_h);
-      }
+    if (notice_label_) notice_label_->setMaximumHeight(status_h - 2);
+    for (auto* label : {audio_label_, cache_label_, waveform_label_}) {
+      if (label) label->parentWidget()->setFixedHeight(qMax(15, status_h - 5));
     }
   }
   updating_layout_ = false;
@@ -937,7 +1011,7 @@ void MainWindow::UpdateShellModeChip() {
     return;
   }
   if (HasMediaForTest()) {
-    top->SetMode(QStringLiteral("本地 · 零网络"), TopBar::ModeKind::kLocal);
+    top->SetMode(QStringLiteral("本地播放"), TopBar::ModeKind::kLocal);
     return;
   }
   top->SetMode(QStringLiteral("未打开"), TopBar::ModeKind::kNeutral);
@@ -958,7 +1032,7 @@ void MainWindow::ApplyMediaInfoToUi(const lapian::media::MediaInfo& info,
   const QString path = QString::fromUtf8(info.path_utf8.c_str());
   const QFileInfo file(path);
   top->SetFileName(file.fileName());
-  top->SetSpecText(QStringLiteral("%1×%2 · %3 · %4 fps")
+  top->SetSpecText(QStringLiteral("%1 × %2   %3   %4 fps")
                        .arg(info.video.width)
                        .arg(info.video.height)
                        .arg(QString::fromStdString(info.video.codec))
@@ -1042,6 +1116,8 @@ void MainWindow::UpdateCacheMetric() {
   if (cache_label_->text() != text) {
     cache_label_->setText(text);
   }
+  cache_label_->parentWidget()->setVisible(online_mode_ || used > 0);
+  SetStatusTone(cache_label_, used > 0 ? "busy" : "neutral");
   cache_label_->setToolTip(
       used > 0 ? QStringLiteral("在线缓存占用（清缓存请用设置）")
                : QStringLiteral("在线缓存占用；本地模式不写缓存"));
@@ -1121,7 +1197,7 @@ void MainWindow::SyncInspectorChrome() {
     inspector->SetStorageText(mark_panel_->StorageSummary(), fallback);
   } else {
     inspector->SetMarkCount(0);
-    inspector->SetStorageText(QStringLiteral("存储：—"), false);
+    inspector->SetStorageText(QString(), false);
   }
   RefreshInspectorInfo();
 }
@@ -1142,7 +1218,120 @@ QString MainWindow::SnapshotPicturesRoot() const {
   return QFileInfo(pictures).absoluteFilePath();
 }
 
+QString MainWindow::ReportVideoKey() const {
+  if (!session_ || !session_->IsOpen()) return {};
+  if (online_mode_) return QStringLiteral("online:%1:%2").arg(online_bvid_).arg(online_cid_);
+  return QStringLiteral("local:") + QFileInfo(QString::fromStdString(session_->path_utf8())).absoluteFilePath();
+}
+
+void MainWindow::SyncClipAction() {
+  if (!export_clip_action_) return;
+  const bool completeFile = !online_mode_ || online_cache_hit_ ||
+      (online_ && online_->progress().complete);
+  const bool ready = CanEditLoop() && session_->index().IsReliable() && loop_.complete() &&
+      loop_.out() < static_cast<qint64>(session_->index().size()) &&
+      (!session_->IsGrowing() || online_index_complete_);
+  export_clip_action_->setEnabled(ready && completeFile && !exporting_clip_);
+}
+
+void MainWindow::ExportClip() {
+  SyncClipAction();
+  if (!export_clip_action_->isEnabled()) return;
+  const QString video = online_mode_ ? CacheHitPreviewPath()
+      : QString::fromStdString(session_->path_utf8());
+  const QString audio = online_mode_ && online_dash_audio_ ? online_audio_part_path_ : QString();
+  const auto selection = lapian::app::SelectClip(video, audio, session_->info(), session_->index(),
+                                               loop_.in(), loop_.out());
+  if (!selection) {
+    statusBar()->showMessage(QStringLiteral("暂时无法读取所选区间的完整音视频。"), 6000);
+    return;
+  }
+
+  const QString title = online_mode_ ? online_bvid_ : QFileInfo(video).completeBaseName();
+  const QString name = QStringLiteral("%1_%2-%3.mp4").arg(title).arg(loop_.in()).arg(loop_.out());
+  const QDir folder = online_mode_ ? QDir(QStandardPaths::writableLocation(QStandardPaths::MoviesLocation))
+                                   : QFileInfo(video).absoluteDir();
+  exporting_clip_ = true;
+  SyncClipAction();
+  auto* picker = new QFileDialog(this, QStringLiteral("导出片段"), folder.absolutePath(),
+                                 QStringLiteral("MP4 视频 (*.mp4)"));
+  picker->setAcceptMode(QFileDialog::AcceptSave);
+  picker->setDefaultSuffix("mp4");
+  picker->selectFile(name);
+  picker->setAttribute(Qt::WA_DeleteOnClose);
+  connect(picker, &QDialog::rejected, this, [this] {
+    exporting_clip_ = false;
+    SyncClipAction();
+  });
+  connect(picker, &QFileDialog::fileSelected, this, [this, clip = *selection](const QString& destination) {
+    auto* job = new lapian::app::ClipExport(this);
+    auto* progress = new QProgressDialog(QStringLiteral("正在导出 %1 帧…").arg(clip.frames),
+                                         QStringLiteral("取消"), 0, 100, this);
+    progress->setWindowTitle(QStringLiteral("导出片段"));
+    progress->setWindowModality(Qt::NonModal);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    progress->setMinimumDuration(300);
+    progress->setValue(0);
+    connect(progress, &QProgressDialog::canceled, job, &lapian::app::ClipExport::Cancel);
+    connect(job, &lapian::app::ClipExport::progress, progress, &QProgressDialog::setValue);
+    connect(job, &lapian::app::ClipExport::finished, this,
+            [this, job, progress, destination](bool saved, const QString& error) {
+      progress->reset();
+      progress->deleteLater();
+      job->deleteLater();
+      exporting_clip_ = false;
+      SyncClipAction();
+      if (saved)
+        statusBar()->showMessage(QStringLiteral("片段已保存到 %1").arg(QDir::toNativeSeparators(destination)), 8000);
+      else if (error.isEmpty())
+        statusBar()->showMessage(QStringLiteral("已取消片段导出"), 2500);
+      else {
+        auto* message = new QMessageBox(QMessageBox::Warning, QStringLiteral("导出片段"), error,
+                                        QMessageBox::Ok, this);
+        message->setAttribute(Qt::WA_DeleteOnClose);
+        message->open();
+      }
+    });
+    job->Start(clip, destination);
+  });
+  picker->open();
+}
+
+void MainWindow::ExportReviewReport() {
+  const QString key = ReportVideoKey();
+  if (key.isEmpty()) return;
+  if (!report_windows_) report_windows_ = std::make_unique<lapian::report::ReportWindows>(this);
+  if (!report_windows_->Activate(key)) PrepareReviewReport(key);
+}
+
+void MainWindow::PrepareReviewReport(const QString& key) {
+  if (key != ReportVideoKey()) return;
+  FlushMarkEditor();
+  lapian::report::ReportSource source;
+  source.path = online_mode_ ? CacheHitPreviewPath() : QString::fromStdString(session_->path_utf8());
+  source.title = online_mode_ ? (online_title_.isEmpty() ? online_bvid_ : online_title_)
+                              : QFileInfo(source.path).completeBaseName();
+  source.info = session_->info();
+  source.index = session_->index();
+  source.complete = !session_->IsGrowing() || online_cache_hit_;
+  if (marks_) source.marks = marks_->marks();
+  const auto title = source.title;
+  statusBar()->showMessage(QStringLiteral("正在整理《%1》的报告素材…").arg(title), 1600);
+  report_windows_->Prepare(key, std::move(source), CurrentSnapshotCollection(), snapshots_.get(),
+                           [this, key, title] {
+    if (ReportVideoKey() == key) { PrepareReviewReport(key); return; }
+    auto* message = new QMessageBox(QMessageBox::Information, QStringLiteral("刷新素材"),
+                                    QStringLiteral("请先在播放器中打开《%1》。").arg(title), QMessageBox::Ok,
+                                    QApplication::activeWindow());
+    message->setAttribute(Qt::WA_DeleteOnClose);
+    message->setWindowModality(Qt::NonModal);
+    message->show();
+  });
+}
+
 void MainWindow::RefreshInspectorInfo() {
+  if (report_action_) report_action_->setEnabled(session_ && session_->IsOpen());
   if (shell_->inspectorPanel() == nullptr) {
     return;
   }
@@ -1300,127 +1489,65 @@ void MainWindow::RefreshInspectorInfo() {
   shell_->inspectorPanel()->SetInfoRows(rows);
 }
 
-void MainWindow::RefreshInspectorShots() {
-  if (shell_->inspectorPanel() == nullptr) {
-    return;
-  }
-  QVector<lapian::ui::InspectorPanel::ShotItem> items;
-  QSet<QString> seen;
-  auto add = [&items, &seen](const QString& path, qint64 frame) {
-    if (path.isEmpty() || frame < 0) {
-      return;
-    }
-    const QFileInfo info(path);
-    if (!info.isFile()) {
-      return;
-    }
-    const QString key = info.absoluteFilePath().toLower();
-    if (seen.contains(key)) {
-      return;
-    }
-    seen.insert(key);
-    items.push_back(lapian::ui::InspectorPanel::ShotItem{QDir::toNativeSeparators(
-                                                 info.absoluteFilePath()),
-                                             frame, QString()});
-  };
-  auto scan_png_dir = [&add](const QString& directory, const QString& prefix) {
-    const QDir dir(directory);
-    if (!dir.exists()) {
-      return;
-    }
-    const QStringList files =
-        dir.entryList(QDir::Files | QDir::NoSymLinks, QDir::Name);
-    for (const QString& name : files) {
-      if (!name.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)) {
-        continue;
-      }
-      if (!prefix.isEmpty() && !name.startsWith(prefix)) {
-        continue;
-      }
-      add(dir.filePath(name),
-          static_cast<qint64>(lapian::snapshot::ParseSnapshotFrameFromName(name)));
-    }
-  };
-  auto scan_online_index = [&add](const QString& directory, const QString& prefix) {
-    const QDir dir(directory);
-    if (!dir.exists()) {
-      return false;
-    }
-    const QString index_path = dir.filePath(QStringLiteral("index.jsonl"));
-    QFile index(index_path);
-    if (!index.open(QIODevice::ReadOnly)) {
-      return false;
-    }
-    while (!index.atEnd()) {
-      const QByteArray line = index.readLine().trimmed();
-      if (line.isEmpty()) {
-        continue;
-      }
-      QJsonParseError parse_error{};
-      const QJsonDocument document = QJsonDocument::fromJson(line, &parse_error);
-      if (parse_error.error != QJsonParseError::NoError || !document.isObject()) {
-        continue;
-      }
-      const QJsonObject object = document.object();
-      const qint64 frame =
-          static_cast<qint64>(object.value(QStringLiteral("frame")).toDouble(-1.0));
-      QString path = object.value(QStringLiteral("path")).toString();
-      if (path.isEmpty()) {
-        continue;
-      }
-      if (QFileInfo(path).isRelative()) {
-        path = dir.filePath(path);
-      }
-      add(path, frame);
-    }
-    Q_UNUSED(prefix);
-    return true;
-  };
-
-  const QString pictures = SnapshotPicturesRoot();
+lapian::snapshot::SnapshotCollection MainWindow::CurrentSnapshotCollection() const {
+  using namespace lapian::snapshot;
   if (online_ready_ && !online_bvid_.isEmpty()) {
-    const QString safe_bvid =
-        lapian::snapshot::SanitizeSnapshotBaseName(online_bvid_);
-    const QString prefix = safe_bvid + QStringLiteral("_f");
-    QString appdata_online = online_records_root_for_test_;
-    if (appdata_online.isEmpty()) {
-      QString appdata = qEnvironmentVariable("APPDATA");
-      if (appdata.isEmpty()) {
-        appdata =
-            QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-      }
-      if (appdata.isEmpty()) {
-        appdata = QDir::homePath() + QStringLiteral("/AppData/Roaming");
-      }
-      appdata_online =
-          QDir(appdata).filePath(QString::fromUtf8("拉片软件/online"));
-    }
-    const QString primary =
-        QDir(pictures).filePath(QStringLiteral("拉片软件/%1").arg(safe_bvid));
-    const QString fallback = QDir(appdata_online)
-                                 .filePath(QStringLiteral("snapshots/%1")
-                                               .arg(safe_bvid));
-    for (const QString& directory : {primary, fallback}) {
-      if (!scan_online_index(directory, prefix)) {
-        scan_png_dir(directory, prefix);
-      }
-    }
-  } else if (session_ != nullptr && session_->IsOpen()) {
-    const QString video_path = QString::fromStdString(session_->path_utf8());
-    const QString prefix =
-        lapian::snapshot::SanitizeSnapshotBaseName(
-            QFileInfo(video_path).completeBaseName()) +
-        QStringLiteral("_f");
-    const QString video_dir = QFileInfo(video_path).absolutePath();
-    scan_png_dir(QDir(video_dir).filePath(QStringLiteral("snapshots")), prefix);
-    scan_png_dir(QDir(pictures).filePath(QStringLiteral("拉片软件")), prefix);
+    return {SanitizeSnapshotBaseName(online_bvid_),
+            OnlineSnapshotDirectories(online_bvid_, SnapshotPicturesRoot(), online_records_root_for_test_),
+            online_bvid_, online_cid_};
   }
-  // 本次会话刚截的图（即使目录被外部改名也先列出来；标题栏数字同源）。
-  for (const QString& path : snapshot_saved_paths_) {
-    add(path, static_cast<qint64>(lapian::snapshot::ParseSnapshotFrameFromName(
-                    QFileInfo(path).fileName())));
+  if (session_ && session_->IsOpen()) {
+    const QString video = QString::fromStdString(session_->path_utf8());
+    return {SanitizeSnapshotBaseName(QFileInfo(video).completeBaseName()),
+            LocalSnapshotDirectories(video, SnapshotPicturesRoot()), {}, 0};
   }
+  return {};
+}
 
+void MainWindow::DeleteInspectorShots(const QStringList& paths) {
+  if (paths.isEmpty()) return;
+  const auto collection = CurrentSnapshotCollection();
+  if (collection.directories.isEmpty()) return;
+
+  QMessageBox box(QMessageBox::Warning, QStringLiteral("清理截图"),
+                  QStringLiteral("从磁盘永久删除选中的 %1 张截图？").arg(paths.size()),
+                  QMessageBox::NoButton, this);
+  box.setInformativeText(QStringLiteral("软件创建的截图文件夹会在清空后自动移除。"));
+  for (const auto& path : paths) {
+    if (!lapian::snapshot::IsCreatedSnapshotDirectory(QFileInfo(path).absolutePath())) {
+      box.setCheckBox(new QCheckBox(QStringLiteral("也移除清理后为空的旧版或自建截图文件夹")));
+      break;
+    }
+  }
+  auto* remove = box.addButton(QStringLiteral("清理截图"), QMessageBox::DestructiveRole);
+  auto* cancel = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+  box.setDefaultButton(cancel);
+  box.setEscapeButton(cancel);
+  box.exec();
+  if (box.clickedButton() != remove) return;
+
+  snapshots_->Drain();
+  const auto result = collection.Remove(paths, box.checkBox() && box.checkBox()->isChecked());
+  for (const QString& path : result.removed) {
+    snapshot_saved_paths_.removeAll(path);
+    snapshot_saved_paths_.removeAll(QDir::toNativeSeparators(path));
+  }
+  if (!QFileInfo::exists(snapshot_last_path_)) snapshot_last_path_.clear();
+  RefreshInspectorShots();
+  statusBar()->showMessage(QStringLiteral("已清理 %1 张截图").arg(result.removed.size()), 5000);
+  if (!result.errors.isEmpty()) {
+    QMessageBox::warning(this, QStringLiteral("截图清理未全部完成"),
+                         result.errors.join(QLatin1Char('\n')));
+  }
+}
+
+void MainWindow::RefreshInspectorShots() {
+  if (shell_->inspectorPanel() == nullptr) return;
+  QVector<lapian::ui::InspectorPanel::ShotItem> items;
+  for (const QString& path : CurrentSnapshotCollection().Files()) {
+    items.push_back({QDir::toNativeSeparators(path),
+                     lapian::snapshot::ParseSnapshotFrameFromName(QFileInfo(path).fileName()), {}});
+  }
   std::sort(items.begin(), items.end(),
             [](const lapian::ui::InspectorPanel::ShotItem& first,
                const lapian::ui::InspectorPanel::ShotItem& second) {
@@ -1494,34 +1621,59 @@ void MainWindow::ActivateShot(std::int64_t frame) {
 }
 
 void MainWindow::ShowShellHelp() {
-  // 点击时构造（规划 §7.6：不预建对话框/菜单）。
-  QMessageBox box(this);
-  box.setObjectName(QStringLiteral("v2HelpDialog"));
-  box.setWindowTitle(QStringLiteral("键位一览"));
-  box.setIcon(QMessageBox::NoIcon);
-  box.setTextFormat(Qt::PlainText);
-  box.setText(QStringLiteral(
-      "播放 / 暂停\tSpace\n"
-      "下一帧\tPgDn / →\n"
-      "上一帧\tPgUp / ←\n"
-      "首帧 / 末帧\tHome / End\n"
-      "打开本地文件\tCtrl+O\n"
-      "在线打开\tCtrl+U\n"
-      "定位到帧号\tCtrl+G\n"
-      "设入点 A / 设出点 B\tI / O\n"
-      "循环开关 / 清除 A/B\tL / Shift+L\n"
-      "减速 / 加速\t[ / ]\n"
-      "波形开关\tW\n"
-      "静音\tM\n"
-      "添加标记\tCtrl+M\n"
-      "截图\tS\n"
-      "全屏 / 退出全屏\tF / Esc\n"
-      "时间轴缩放\t滚轮 / + / -"));
-  box.setStandardButtons(QMessageBox::Ok);
-  box.exec();
+  if (auto* existing = findChild<QDialog*>(QStringLiteral("v2HelpDialog"))) {
+    existing->raise();
+    existing->activateWindow();
+    return;
+  }
+  auto* dialog = new QDialog(this, Qt::Window);
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setObjectName(QStringLiteral("v2HelpDialog"));
+  dialog->setWindowTitle(QStringLiteral("键盘快捷键"));
+  auto* layout = new QVBoxLayout(dialog);
+  layout->setContentsMargins(20, 12, 20, 12);
+  auto* tabs = new QTabWidget(dialog);
+  tabs->tabBar()->setDrawBase(false);
+  layout->addWidget(tabs);
+  using Shortcut = std::pair<QString, QString>;
+  auto section = [tabs](const QString& name, std::initializer_list<Shortcut> entries) {
+    auto* page = new QWidget(tabs);
+    auto* grid = new QGridLayout(page);
+    grid->setContentsMargins(4, 12, 4, 12);
+    grid->setVerticalSpacing(6);
+    grid->setColumnStretch(0, 1);
+    int row = 0;
+    for (const auto& [label, keys] : entries) {
+      auto* key = new QLabel(keys, page);
+      key->setProperty("keycap", true);
+      key->setFont(lapian::ui::MonoFont(12));
+      grid->addWidget(new QLabel(label, page), row, 0);
+      grid->addWidget(key, row++, 1, Qt::AlignRight);
+    }
+    grid->setRowStretch(row, 1);
+    tabs->addTab(page, name);
+  };
+  auto native = [](const char* sequence) {
+    return QKeySequence(QString::fromLatin1(sequence)).toString(QKeySequence::NativeText);
+  };
+  section(tr("播放"), {{tr("播放或暂停"), tr("空格")}, {tr("上一帧"), "←  /  PgUp"},
+                      {tr("下一帧"), "→  /  PgDn"}, {tr("首帧与末帧"), "Home  /  End"},
+                      {tr("定位帧"), native("Ctrl+G")}, {tr("调整速度"), "[  /  ]"}, {tr("静音"), "M"}});
+  section(tr("时间轴"), {{tr("入点与出点"), "I  /  O"}, {tr("循环"), "L"}, {tr("清除入点和出点"), native("Shift+L")},
+                        {tr("缩放"), tr("滚轮  /  +  /  −")}, {tr("波形"), "W"}});
+  section(tr("影片"), {{tr("打开文件"), native("Ctrl+O")}, {tr("打开在线影片"), native("Ctrl+U")},
+                      {tr("添加标记"), native("Ctrl+M")}, {tr("截图"), "S"},
+                      {tr("拉片报告"), native("Ctrl+Shift+E")}, {tr("全屏与退出"), "F  /  Esc"}});
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+  buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
+  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+  layout->addWidget(buttons);
+  dialog->resize(400, 360);
+  dialog->show();
 }
 
 MainWindow::~MainWindow() {
+  report_windows_.reset();
   if (QCoreApplication::instance() != nullptr) {
     QObject::disconnect(qApp, nullptr, this, nullptr);
     QCoreApplication::instance()->removeEventFilter(this);
@@ -1851,7 +2003,21 @@ QStringList MainWindow::LayoutProblemsV2() const {
   const QRect screen_geometry =
       screen == nullptr ? QRect() : screen->geometry();
   if (isFullScreen()) {
-    if (!screen_geometry.isEmpty() && size() != screen_geometry.size()) {
+    bool covers_screen = screen_geometry.isEmpty() ||
+                         size() == screen_geometry.size();
+#ifdef Q_OS_MACOS
+    // Qt/Cocoa 的原生全屏 Space 可把菜单栏（此机为顶部 33px）保留在
+    // QScreen::geometry 内，窗口从 availableGeometry 的顶边覆盖到屏幕底边。
+    // 仍要求完整屏宽与底边，不把真实裁切当作正常全屏。
+    if (!covers_screen && !screen_geometry.isEmpty()) {
+      const QRect frame = frameGeometry();
+      covers_screen = frame.left() == screen_geometry.left() &&
+                      frame.right() == screen_geometry.right() &&
+                      frame.bottom() == screen_geometry.bottom() &&
+                      frame.top() == available.top();
+    }
+#endif
+    if (!covers_screen) {
       problems << QStringLiteral("fullscreen-size");
     }
   } else if (!available.isEmpty()) {
@@ -2482,7 +2648,7 @@ void MainWindow::ShowEmptyState() {
   }
   waveform_status_revision_ = 0;
   if (waveform_label_ != nullptr) {
-    waveform_label_->setText(QStringLiteral("波形：—"));
+    SetWaveTag(waveform_label_, QStringLiteral("波形：—"));
   }
   if (playback_ != nullptr) {
     playback_->Pause();
@@ -2566,8 +2732,7 @@ void MainWindow::ShowEmptyState() {
   current_frame_ = 0;
   setWindowTitle(QStringLiteral("拉片软件"));
   status_label_->setText(base_info_ + QStringLiteral(" · 未打开文件"));
-  statusBar()->showMessage(
-      QStringLiteral("将视频拖到这里，或按 Ctrl+O 打开；在线按 Ctrl+U 输入 BV 号"));
+  statusBar()->clearMessage();
   // UI v2：空态 = page1 卡片（GfxWidget 隐藏）+ 检查器折叠 44（规划 §3.1）。
   if (stage_stack_ != nullptr) {
     stage_stack_->ShowEmpty();
@@ -2591,7 +2756,7 @@ void MainWindow::OpenDialog() {
   }
   const QString path = QFileDialog::getOpenFileName(
       this, QStringLiteral("打开视频"), start_dir,
-      QStringLiteral("视频文件 (*.mp4 *.mov *.mkv *.webm);;所有文件 (*.*)"));
+      QStringLiteral("视频文件 (*.mp4 *.m4v *.mov *.mkv *.webm *.avi *.flv *.f4v *.ts *.mts *.m2ts *.mpg *.mpeg *.vob *.mxf *.wmv *.asf *.ogv *.3gp *.3g2 *.rm *.rmvb *.dv *.ivf *.gif *.apng *.y4m);;所有文件 (*)"));
   if (!path.isEmpty()) {
     OpenFile(path);
   }
@@ -3858,10 +4023,10 @@ bool MainWindow::ApplyOnlineReady(const lapian::app::OnlineReadyInfo& info) {
       }
       timeline_->SetWaveformVisible(waveform_visible_);
     } else {
-      waveform_label_->setText(QStringLiteral("波形：失败"));
+      SetWaveTag(waveform_label_, QStringLiteral("波形：失败"), "warn");
     }
   } else {
-    waveform_label_->setText(QStringLiteral("波形：无音频"));
+    SetWaveTag(waveform_label_, QStringLiteral("波形：无音频"));
     timeline_->SetWaveformMessage(QStringLiteral("无音频"));
   }
   ready_step("waveform_started");
@@ -4157,6 +4322,7 @@ void MainWindow::ApplyOnlineProgress(
     return;
   }
   online_published_bytes_ = progress.published;
+  if (progress.complete) SyncClipAction();
   // T8.11：首帧后 online_total_bytes_ 只代表视频流（索引/缓存进度分项），
   // 不能被 DASH 视频+音频的合并 progress.total 覆盖。
   if (!online_ready_) {
@@ -5914,7 +6080,10 @@ void MainWindow::OpenLocalMedia(const QString& path,
   // T7.1：产品路径不在这里建索引（首帧优先）；旧 GUI 回归测试用同步模式保持
   // 打开后即可导航的既有语义。
   if (!candidate->Open(path_utf8, gfx_->d3d_device(), &error, sync_index_for_test_)) {
-    QString message = DescribeProbeError(candidate->last_attempt().error);
+    const auto& attempt = candidate->last_attempt();
+    QString message = attempt.ok
+        ? tr("无法解码 %1 视频").arg(QString::fromStdString(attempt.info.video.codec).toUpper())
+        : DescribeProbeError(attempt.error);
     if (!error.empty()) {
       message += QStringLiteral("\n\n") + QString::fromStdString(error);
     }
@@ -6047,7 +6216,7 @@ void MainWindow::OpenLocalMedia(const QString& path,
           QStringLiteral("可变帧率（VFR）：帧号按显示帧计数，时间码不承诺与帧号严格对应"),
           8000);
     } else {
-      statusBar()->showMessage(QStringLiteral("已打开，停在第 0 帧"));
+      statusBar()->showMessage(QStringLiteral("影片已打开"), 2000);
     }
   }
 
@@ -6080,7 +6249,7 @@ void MainWindow::OpenLocalMedia(const QString& path,
     waveform_.reset();
   }
   waveform_status_revision_ = 0;
-  waveform_label_->setText(QStringLiteral("波形：—"));
+  SetWaveTag(waveform_label_, QStringLiteral("波形：—"));
   if (info.has_audio) {
     auto audio = std::make_unique<lapian::audio::AudioEngine>();
     audio->SetVolume(volume_);
@@ -6125,7 +6294,7 @@ void MainWindow::OpenLocalMedia(const QString& path,
                          static_cast<double>(info.av_offset_us) / 1.0e6);
     waveform_start_ms = static_cast<double>(waveform_timer.nsecsElapsed()) / 1.0e6;
     if (!waveform_started) {
-      waveform_label_->setText(QStringLiteral("波形：失败"));
+      SetWaveTag(waveform_label_, QStringLiteral("波形：失败"), "warn");
       timeline_->SetWaveformMessage(QStringLiteral("波形生成失败"));
     } else if (const auto waveform_data = waveform_->data()) {
       const double fps = info.video.frame_rate.ToDouble();
@@ -6146,7 +6315,7 @@ void MainWindow::OpenLocalMedia(const QString& path,
       timeline_->SetWaveformVisible(waveform_visible_);
     }
   } else {
-    waveform_label_->setText(QStringLiteral("波形：无音频"));
+    SetWaveTag(waveform_label_, QStringLiteral("波形：无音频"));
     timeline_->SetWaveformMessage(QStringLiteral("无音频"));
     timeline_->SetWaveformVisible(waveform_visible_);
   }
@@ -7005,21 +7174,21 @@ void MainWindow::ShowGotoDialog() {
   if (session_ == nullptr || !session_->IsOpen() || session_->index().empty()) {
     return;
   }
-  bool ok = false;
-  const QString input = QInputDialog::getText(
-      this, QStringLiteral("跳到帧"),
-      QStringLiteral("帧号（0 基）或 HH:MM:SS:FF"),
-      QLineEdit::Normal, QString::number(current_frame_), &ok);
-  if (!ok) {
-    return;
-  }
-  const QString text = input.trimmed();
-  if (text.isEmpty()) {
-    return;
-  }
-  if (!ApplyGotoText(text)) {
-    QMessageBox::warning(this, QStringLiteral("跳转失败"),
-                         QStringLiteral("无法识别帧号或 HH:MM:SS:FF"));
+  QInputDialog dialog(this);
+  dialog.setObjectName(QStringLiteral("gotoFrameDialog"));
+  dialog.setWindowTitle(tr("定位镜头"));
+  dialog.setLabelText(tr("帧号或时间码"));
+  dialog.setInputMode(QInputDialog::TextInput);
+  dialog.setTextValue(QString::number(current_frame_));
+  dialog.setOkButtonText(tr("定位"));
+  dialog.setCancelButtonText(tr("取消"));
+  dialog.setMinimumWidth(300);
+  if (auto* input = dialog.findChild<QLineEdit*>())
+    input->setPlaceholderText(QStringLiteral("HH:MM:SS:FF"));
+  while (dialog.exec() == QDialog::Accepted) {
+    const QString value = dialog.textValue().trimmed();
+    if (value.isEmpty() || ApplyGotoText(value)) return;
+    dialog.setLabelText(tr("请输入帧号或 HH:MM:SS:FF 时间码"));
   }
 }
 
@@ -7219,6 +7388,7 @@ bool MainWindow::CanEditLoop() const {
 }
 
 void MainWindow::SyncLoopUi() {
+  SyncClipAction();
   const bool can_edit = CanEditLoop();
   if (loop_in_action_ != nullptr) {
     loop_in_action_->setEnabled(can_edit);
@@ -8950,6 +9120,9 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
       StopStepRepeat("window_deactivate");
     } else if (event->type() == QEvent::KeyPress ||
                event->type() == QEvent::KeyRelease) {
+      auto* widget = qobject_cast<QWidget*>(watched);
+      if (widget && widget->window() != this && !isAncestorOf(widget))
+        return QMainWindow::eventFilter(watched, event);
       if (HandleGlobalKey(static_cast<QKeyEvent*>(event))) {
         return true;
       }
@@ -9665,6 +9838,7 @@ void MainWindow::ShowOpenError(const QString& message) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+  if (report_windows_ && !report_windows_->CloseAll()) { event->ignore(); return; }
   const bool close_log = qEnvironmentVariableIsSet("LAPIAN_ONLINE_LOG");
   auto close_mark = [close_log](const char* step) {
     if (close_log) {
@@ -9883,25 +10057,46 @@ void MainWindow::ActivateMark(const QString& id, std::int64_t frame) {
 }
 
 void MainWindow::ApplyDeleteMark(const QString& id, bool confirm) {
+  ApplyDeleteMarks(QStringList{id}, confirm);
+}
+
+void MainWindow::ApplyDeleteMarks(const QStringList& ids, bool confirm) {
   if (marks_ == nullptr) {
     return;
   }
   // 删除前先落盘编辑框内容；若删的就是正在编辑的标记，也不会丢别的修改。
   FlushMarkEditor();
-  const std::string id_utf8 = id.toStdString();
-  const lapian::core::Mark* mark = marks_->FindMark(id_utf8);
-  if (mark == nullptr) {
+  QStringList valid_ids;
+  QSet<QString> seen;
+  std::int64_t frame = -1;
+  QString label;
+  for (const QString& id : ids) {
+    if (seen.contains(id)) {
+      continue;
+    }
+    seen.insert(id);
+    const lapian::core::Mark* mark = marks_->FindMark(id.toStdString());
+    if (mark == nullptr) {
+      continue;
+    }
+    if (frame < 0 || mark->frame < frame) {
+      frame = mark->frame;
+      label = QString::fromStdString(mark->label);
+    }
+    valid_ids.push_back(id);
+  }
+  if (valid_ids.isEmpty()) {
     return;
   }
-  const std::int64_t frame = mark->frame;
-  const QString label = QString::fromStdString(mark->label);
   if (confirm) {
     const QString text =
-        QStringLiteral("删除标记“%1”（帧 %2）？")
+        valid_ids.size() == 1
+            ? QStringLiteral("删除标记“%1”（帧 %2）？")
             .arg(label.isEmpty() ? QStringLiteral("帧 %1").arg(
                                        static_cast<qlonglong>(frame))
                                  : label)
-            .arg(static_cast<qlonglong>(frame));
+            .arg(static_cast<qlonglong>(frame))
+            : QStringLiteral("删除所选的 %1 条标记？").arg(valid_ids.size());
     const QMessageBox::StandardButton answer =
         QMessageBox::question(this, QStringLiteral("删除标记"), text,
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
@@ -9909,16 +10104,18 @@ void MainWindow::ApplyDeleteMark(const QString& id, bool confirm) {
       return;
     }
   }
-  if (!marks_->RemoveMark(id_utf8)) {
-    return;
+  for (const QString& id : valid_ids) {
+    marks_->RemoveMark(id.toStdString());
   }
   marks_dirty_ = true;
   const bool saved = SaveMarks(true);
   RefreshMarksUi();
   mark_panel_->SelectNearFrame(frame);
   statusBar()->showMessage(
-      QStringLiteral("已删除标记（帧 %1）· %2")
-          .arg(static_cast<qlonglong>(frame))
+      (valid_ids.size() == 1
+           ? QStringLiteral("已删除标记（帧 %1）").arg(static_cast<qlonglong>(frame))
+           : QStringLiteral("已删除 %1 条标记").arg(valid_ids.size())) +
+          QStringLiteral(" · %1")
           .arg(saved ? QStringLiteral("已保存") : QStringLiteral("未保存")),
       2500);
 }
@@ -10414,24 +10611,23 @@ void MainWindow::PollWaveformStatus() {
 
   switch (status.state) {
     case WaveformState::kRunning:
-      waveform_label_->setText(
-          QStringLiteral("波形：%1%").arg(QString::number(status.progress * 100.0, 'f', 0)));
+      SetWaveTag(waveform_label_, QStringLiteral("波形：%1%").arg(QString::number(status.progress * 100.0, 'f', 0)), "busy");
       break;
     case WaveformState::kReady:
-      waveform_label_->setText(QStringLiteral("波形：就绪"));
+      SetWaveTag(waveform_label_, QStringLiteral("波形：就绪"), "ready");
       break;
     case WaveformState::kNoAudio:
-      waveform_label_->setText(QStringLiteral("波形：无音频"));
+      SetWaveTag(waveform_label_, QStringLiteral("波形：无音频"));
       timeline_->SetWaveformMessage(QStringLiteral("无音频"));
       break;
     case WaveformState::kFailed:
-      waveform_label_->setText(QStringLiteral("波形：失败"));
+      SetWaveTag(waveform_label_, QStringLiteral("波形：失败"), "warn");
       timeline_->SetWaveformMessage(QStringLiteral("波形生成失败"));
       statusBar()->showMessage(QString::fromStdString(status.message), 5000);
       break;
     case WaveformState::kCancelled:
     case WaveformState::kIdle:
-      waveform_label_->setText(QStringLiteral("波形：—"));
+      SetWaveTag(waveform_label_, QStringLiteral("波形：—"));
       break;
   }
 }

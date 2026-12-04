@@ -45,6 +45,7 @@ RangeBar::RangeBar(Mode mode, QWidget* parent) : QWidget(parent), mode_(mode) {
                  ? QStringLiteral("视图窗：拖两端缩放 · 拖中间平移 · 双击适应窗口")
                  : QStringLiteral("工作区：拖两端改 A/B · 拖中间平移 · "
                                   "双击清除 A/B（Shift+L）"));
+  setAccessibleDescription(toolTip());
   setFixedHeight(mode == Mode::kView ? tokens_.row_zoom : tokens_.row_work);
 
   auto make_handle = [this](const char* name, bool left) {

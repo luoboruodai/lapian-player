@@ -60,8 +60,7 @@ ChangesAssociations=yes
 CloseApplications=yes
 RestartApplications=no
 ; T8.16：Inno 卸载器自身静态导入 winhttp.dll（安装/卸载均不调用网络）。
-; 把它放到 {app} 之外，使安装目录只含应用负载；应用负载导入表已断言无
-; QtNetwork/TLS/winhttp/wininet/urlmon。卸载器仍由 Inno 正常管理。
+; 把它放到 {app} 之外，使安装目录只含应用负载。
 UninstallFilesDir={localappdata}\拉片软件\uninstaller
 UninstallDisplayName={#AppName} {#AppVersion}
 UninstallDisplayIcon={app}\{#AppExeName}
@@ -89,6 +88,8 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Type: filesandordirs; Name: "{app}\platforms"
 Type: filesandordirs; Name: "{app}\imageformats"
 Type: filesandordirs; Name: "{app}\styles"
+Type: filesandordirs; Name: "{app}\tls"
+Type: filesandordirs; Name: "{app}\networkinformation"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Comment: "帧级参考片审阅器"

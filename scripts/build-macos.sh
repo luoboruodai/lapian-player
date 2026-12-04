@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build/macos-release}"
 
-for package in cmake ninja qt sound-touch curl; do
+for package in cmake ninja qt sound-touch curl dav1d pkgconf; do
   if ! brew list --versions "$package" >/dev/null 2>&1; then
     echo "缺少依赖：brew install $package" >&2
     exit 1
@@ -13,7 +13,7 @@ done
 
 QT_PREFIX="${QT_PREFIX:-$(brew --prefix qt)}"
 FFMPEG_ROOT="${FFMPEG_ROOT:-$ROOT/third_party/ffmpeg/macos/ffmpeg-${FFMPEG_VERSION:-9.0.2}-minimal}"
-if [[ ! -f "$FFMPEG_ROOT/include/libavutil/ffversion.h" ]]; then
+if [[ ! -x "$FFMPEG_ROOT/bin/ffmpeg" ]] || ! "$FFMPEG_ROOT/bin/ffmpeg" -hide_banner -decoders 2>/dev/null | grep -w libdav1d >/dev/null; then
   "$ROOT/scripts/build-ffmpeg-macos.sh"
 fi
 SOUNDTOUCH_ROOT="${SOUNDTOUCH_ROOT:-$(brew --prefix sound-touch)}"

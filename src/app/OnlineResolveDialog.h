@@ -123,7 +123,7 @@ class OnlineResolveDialog : public QDialog {
   bool WaitForAuthForTest(int timeout_ms);
   bool PrivacyNoticeVisibleForTest() const;
   QString PrivacyNoticeTextForTest() const;
-  void HidePrivacyNoticeForTest();
+  void TogglePrivacyNoticeForTest();
   void SetAuthTimeoutForTest(int timeout_ms);
 
   // T8.2.2 扫码登录测试入口（仍走产品控件/控制器）。

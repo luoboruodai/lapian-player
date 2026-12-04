@@ -6,6 +6,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 #include "app/TimelineWidget.h"
 #include "app/ui/Glyph.h"
 #include "app/ui/RangeBar.h"
@@ -14,6 +16,7 @@
 namespace {
 
 QColor Dim() { return lapian::ui::Color(lapian::ui::kColorTextDim); }
+QColor Muted() { return lapian::ui::Color(lapian::ui::kColorTextMute); }
 QColor Accent() { return lapian::ui::Color(lapian::ui::kColorAccent); }
 
 }  // namespace
@@ -26,19 +29,19 @@ TimelinePanel::TimelinePanel(QWidget* parent) : QWidget(parent) {
   root->setContentsMargins(0, 0, 0, 0);
   root->setSpacing(0);
 
-  // ── 面板头 26：◷ 时间轴 ………… 工作区 … · 视图 … − + 适配 ────────────
+  // 轻量工具行：标题仅作定位，缩放按钮留在右侧。
   head_ = new QWidget(this);
   head_->setObjectName(QStringLiteral("v2TimelineHead"));
   lapian::ui::SetStyledBackground(head_);
   auto* head_row = new QHBoxLayout(head_);
-  head_row->setContentsMargins(8, 0, 8, 0);
-  head_row->setSpacing(6);
+  head_row->setContentsMargins(12, 0, 8, 0);
+  head_row->setSpacing(5);
 
   auto* title = new QLabel(head_);
   title->setObjectName(QStringLiteral("v2TimelineTitle"));
   title->setFixedSize(12, 12);
   title->setPixmap(
-      lapian::ui::GlyphPixmap(lapian::ui::GlyphId::kClock, 12, Dim()));
+      lapian::ui::GlyphPixmap(lapian::ui::GlyphId::kClock, 12, Muted()));
   head_row->addWidget(title, 0, Qt::AlignVCenter);
 
   auto* title_text = new QLabel(QStringLiteral("时间轴"), head_);
@@ -46,14 +49,6 @@ TimelinePanel::TimelinePanel(QWidget* parent) : QWidget(parent) {
   head_row->addWidget(title_text, 0, Qt::AlignVCenter);
 
   head_row->addStretch(1);
-
-  work_meta_ = new QLabel(head_);
-  work_meta_->setObjectName(QStringLiteral("v2WorkMeta"));
-  head_row->addWidget(work_meta_, 0, Qt::AlignVCenter);
-
-  view_meta_ = new QLabel(head_);
-  view_meta_->setObjectName(QStringLiteral("v2ViewMeta"));
-  head_row->addWidget(view_meta_, 0, Qt::AlignVCenter);
 
   auto make_button = [this, head_row](const char* name, const char* tip) {
     auto* button = new QToolButton(head_);
@@ -70,11 +65,11 @@ TimelinePanel::TimelinePanel(QWidget* parent) : QWidget(parent) {
   zoom_out_ = make_button("v2ZoomOut", "缩小时间轴（− / 滚轮）");
   zoom_in_ = make_button("v2ZoomIn", "放大时间轴（+ / 滚轮）");
   fit_ = make_button("v2ZoomFit", "适配窗口（全片可见）");
-  lapian::ui::BindGlyph(zoom_out_, lapian::ui::GlyphId::kChevronLeft, Dim(),
+  lapian::ui::BindGlyph(zoom_out_, lapian::ui::GlyphId::kMinus, Dim(),
                         Accent(), 14);
   lapian::ui::BindGlyph(zoom_in_, lapian::ui::GlyphId::kPlus, Dim(), Accent(),
                         14);
-  lapian::ui::BindGlyph(fit_, lapian::ui::GlyphId::kFilter, Dim(), Accent(), 14);
+  lapian::ui::BindGlyph(fit_, lapian::ui::GlyphId::kFitWidth, Dim(), Accent(), 14);
   connect(fit_, &QToolButton::clicked, this, &TimelinePanel::fitRequested);
 
   root->addWidget(head_, 0);
@@ -200,24 +195,25 @@ void TimelinePanel::BindActions(QAction* zoom_in, QAction* zoom_out) {
   }
   if (zoom_out_ != nullptr && zoom_out != nullptr) {
     lapian::ui::BindToolAction(zoom_out_, zoom_out,
-                               lapian::ui::GlyphId::kChevronLeft, Dim(),
+                               lapian::ui::GlyphId::kMinus, Dim(),
                                Accent(), 14);
     zoom_out_->setFixedSize(20, 20);
   }
 }
 void TimelinePanel::UpdateMeta(const QString& work_text,
                                const QString& view_text) {
-  if (work_meta_ != nullptr && work_meta_->text() != work_text) {
-    work_meta_->setText(work_text);
-  }
-  if (view_meta_ != nullptr && view_meta_->text() != view_text) {
-    view_meta_->setText(view_text);
-  }
+  auto update = [](RangeBar* bar, const QString& text) {
+    const QString hint = bar->accessibleDescription();
+    const QString tip = text.isEmpty() ? hint : text + QLatin1Char('\n') + hint;
+    if (bar->toolTip() != tip) bar->setToolTip(tip);
+  };
+  update(work_bar_, work_text);
+  update(view_bar_, view_text);
 }
 
 void TimelinePanel::ApplyTokens(const lapian::ui::Tokens& tokens) {
   if (head_ != nullptr) {
-    head_->setFixedHeight(tokens.timeline_head);
+    head_->setFixedHeight(std::min(tokens.timeline_head, 22));
     head_->setVisible(tokens.timeline_head > 0);
   }
   if (view_bar_ != nullptr) {
@@ -228,11 +224,6 @@ void TimelinePanel::ApplyTokens(const lapian::ui::Tokens& tokens) {
   }
   const QFont font = lapian::ui::UiFont(
       tokens.density == lapian::ui::Density::kDense ? 10.0 : tokens.fs_meta);
-  for (QLabel* label : {work_meta_, view_meta_}) {
-    if (label != nullptr) {
-      label->setFont(font);
-    }
-  }
   if (auto* title = findChild<QLabel*>(QStringLiteral("v2TimelineTitleText"))) {
     title->setFont(font);
   }

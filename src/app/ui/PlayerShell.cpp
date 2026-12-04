@@ -50,17 +50,13 @@ PlayerShell::PlayerShell(QWidget* parent) : QWidget(parent) {
   workspace_layout->setSpacing(0);
   root->addWidget(workspace_, 1);
 
-  h_split_ = new PlayerSplitter(Qt::Horizontal, workspace_);
-  h_split_->setObjectName(QStringLiteral("v2HSplit"));
-  workspace_layout->addWidget(h_split_, 1);
-
-  // 注意：QSplitter 会把"以 splitter 为 parent 的子控件"自动加成一栏，所以这些
-  // 面板先不带 parent 创建，再由 addWidget 收进去（否则同一控件会进两次，尺寸分配错乱）。
-  v_split_ = new PlayerSplitter(Qt::Vertical, nullptr);
+  // The time ruler belongs to the entire workspace, including the shot inspector.
+  v_split_ = new PlayerSplitter(Qt::Vertical, workspace_);
   v_split_->setObjectName(QStringLiteral("v2VSplit"));
-  v_split_->setStretchFactor(0, 1);
-  v_split_->setStretchFactor(1, 0);
-  h_split_->addWidget(v_split_);
+  workspace_layout->addWidget(v_split_, 1);
+  h_split_ = new PlayerSplitter(Qt::Horizontal, nullptr);
+  h_split_->setObjectName(QStringLiteral("v2HSplit"));
+  v_split_->addWidget(h_split_);
 
   video_column_ = new QWidget();
   video_column_->setObjectName(QStringLiteral("v2VideoCard"));
@@ -68,7 +64,7 @@ PlayerShell::PlayerShell(QWidget* parent) : QWidget(parent) {
   auto* video_layout = new QVBoxLayout(video_column_);
   video_layout->setContentsMargins(0, 0, 0, 0);
   video_layout->setSpacing(0);
-  v_split_->addWidget(video_column_);
+  h_split_->addWidget(video_column_);
 
   stage_ = new StageStack(video_column_);
   video_layout->addWidget(stage_, 1);
@@ -78,6 +74,8 @@ PlayerShell::PlayerShell(QWidget* parent) : QWidget(parent) {
 
   timeline_panel_ = new TimelinePanel();
   v_split_->addWidget(timeline_panel_);
+  v_split_->setStretchFactor(0, 1);
+  v_split_->setStretchFactor(1, 0);
   if (QSplitterHandle* vhandle = v_split_->handle(1)) {
     vhandle->installEventFilter(this);
   }
@@ -261,7 +259,7 @@ void PlayerShell::ApplySplitSizes() {
       inspector_w = std::max(0, htotal - handle - left_w);
     }
     if (inspector_host_->width() != inspector_w ||
-        v_split_->width() != left_w) {
+        video_column_->width() != left_w) {
       h_split_->setSizes(QList<int>{left_w, inspector_w});
     }
   } else {

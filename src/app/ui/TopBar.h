@@ -20,28 +20,18 @@ enum class GlyphId;
 // 顶栏文案 + 键位角标的按钮（原型里"打开 Ctrl+O / 在线 Ctrl+U"那种形态）。
 // 用组合控件而不是 QToolButton：QSS 的 hover/pressed 背景要罩住图标+文字+角标，
 // QToolButton 自己的 text/icon 排版不让我们把角标塞进框内。
-class TopActionChip : public QWidget {
+class TopActionChip : public QToolButton {
  public:
-  TopActionChip(GlyphId glyph, const QString& text, const QString& kbd,
-                QWidget* parent = nullptr);
-
+  TopActionChip(GlyphId glyph, const QString& text, const QString& objectName, QWidget* parent);
   void SetAction(QAction* action);
   QAction* action() const { return action_; }
-
- protected:
-  void mousePressEvent(QMouseEvent* event) override;
-  void mouseReleaseEvent(QMouseEvent* event) override;
-  void enterEvent(QEnterEvent* event) override;
-  void leaveEvent(QEvent* event) override;
-
+  QSize sizeHint() const override;
  private:
   void RefreshEnabled();
 
   QAction* action_ = nullptr;
   QLabel* icon_ = nullptr;
   QLabel* text_ = nullptr;
-  QLabel* kbd_ = nullptr;
-  bool pressed_ = false;
 };
 
 }  // namespace lapian::ui
@@ -67,7 +57,7 @@ class TopBar : public QWidget {
   explicit TopBar(QWidget* parent = nullptr);
 
   // 按钮绑定既有 QAction：动作的 enabled/checked/text 是唯一真源。
-  void BindActions(QAction* open, QAction* online);
+  void BindActions(QAction* open, QAction* online, QAction* report);
 
   // 3D：文件/规格标签与 fps 角标由 TopBar 自己创建（不再从 InfoBar reparent）。
   void AdoptSettingsButton(QWidget* button);
@@ -116,11 +106,9 @@ class TopBar : public QWidget {
   void UpdateFileElide();
   void RefreshChips();
 
-  QLabel* file_icon_ = nullptr;
   QWidget* file_label_ = nullptr;
   QWidget* spec_chip_ = nullptr;
   QWidget* spec_label_ = nullptr;
-  QWidget* spec_icon_ = nullptr;
   QWidget* mode_chip_ = nullptr;
   QHBoxLayout* mode_layout_ = nullptr;
   QLabel* mode_icon_ = nullptr;
@@ -128,6 +116,7 @@ class TopBar : public QWidget {
   QWidget* fps_badge_ = nullptr;
   lapian::ui::TopActionChip* open_chip_ = nullptr;
   lapian::ui::TopActionChip* online_chip_ = nullptr;
+  lapian::ui::TopActionChip* report_button_ = nullptr;
   QToolButton* help_button_ = nullptr;
   QWidget* settings_button_ = nullptr;
   QWidget* quality_button_ = nullptr;

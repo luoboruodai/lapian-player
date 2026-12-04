@@ -214,6 +214,18 @@ set_tests_properties(lapian_mark_panel_test PROPERTIES
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen" SKIP_RETURN_CODE 77)
 
+add_executable(lapian_inspector_selection_test
+  inspector_selection_test.cpp
+  ../src/app/ui/InspectorPanel.cpp
+  ../src/app/ui/Theme.cpp
+  ../src/app/ui/Glyph.cpp)
+lapian_apply_common_options(lapian_inspector_selection_test)
+target_link_libraries(lapian_inspector_selection_test PRIVATE lapian_mark_ui)
+add_test(NAME lapian_inspector_selection_test COMMAND lapian_inspector_selection_test)
+set_tests_properties(lapian_inspector_selection_test PROPERTIES
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # T5.4 截图命名/非法字符/重名序号/目录回退/display matrix 旋转。
 add_executable(lapian_snapshot_naming_test snapshot_naming_test.cpp)
 lapian_apply_common_options(lapian_snapshot_naming_test)
@@ -240,6 +252,10 @@ target_link_libraries(lapian_video_decoder_test PRIVATE lapian_media)
 lapian_copy_ffmpeg_dlls(lapian_video_decoder_test)
 
 add_test(NAME lapian_video_decoder_test COMMAND lapian_video_decoder_test)
+add_test(NAME lapian_av1_software_test COMMAND lapian_video_decoder_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/av1-soft.mp4")
+add_test(NAME lapian_mpegts_open_test COMMAND lapian_video_decoder_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mpeg2-start.ts")
 set_tests_properties(lapian_video_decoder_test PROPERTIES
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
   SKIP_RETURN_CODE 77)
@@ -372,3 +388,47 @@ target_link_libraries(lapian_time_stretch_test PRIVATE lapian_audio)
 lapian_copy_ffmpeg_dlls(lapian_time_stretch_test)
 lapian_copy_soundtouch_dll(lapian_time_stretch_test)
 add_test(NAME lapian_time_stretch_test COMMAND lapian_time_stretch_test)
+
+add_executable(lapian_report_ai_test report_ai_test.cpp
+  ../src/app/report/ReportModels.cpp ../src/app/report/ReportModels.h
+  ../src/app/report/ReportCredentials.cpp
+  ../src/app/report/ReportVideo.cpp
+  ../src/app/report/ReportAi.cpp ../src/app/report/ReportAi.h
+  ../src/app/report/ReportDialog.cpp ../src/app/report/ReportDraftDialog.cpp
+  ../src/app/report/ReportMaterials.cpp ../src/app/ui/Glyph.cpp ../src/app/ui/Theme.cpp)
+lapian_apply_common_options(lapian_report_ai_test)
+target_include_directories(lapian_report_ai_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_compile_definitions(lapian_report_ai_test PRIVATE LAPIAN_REPORT_CREDENTIALS_TEST_BACKEND=1
+  REPORT_TEST_CLIP="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/report-color-cut.mp4")
+target_link_libraries(lapian_report_ai_test PRIVATE Qt6::Widgets Qt6::Network lapian_film_analysis)
+if(APPLE)
+  target_link_libraries(lapian_report_ai_test PRIVATE "-framework Security" "-framework CoreFoundation")
+endif()
+add_test(NAME lapian_report_ai_test COMMAND lapian_report_ai_test)
+
+
+add_executable(lapian_report_pdf_test report_pdf_test.cpp
+  ../src/app/report/ReportPdf.cpp ../src/app/report/ReportFrames.cpp)
+target_compile_definitions(lapian_report_pdf_test PRIVATE REPORT_TEST_CLIP="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/report-color-cut.mp4")
+lapian_apply_common_options(lapian_report_pdf_test)
+target_link_libraries(lapian_report_pdf_test PRIVATE lapian_film_analysis lapian_snapshot lapian_media Qt6::Gui)
+lapian_copy_ffmpeg_dlls(lapian_report_pdf_test)
+add_test(NAME lapian_report_pdf_test COMMAND lapian_report_pdf_test)
+
+add_executable(lapian_report_rhythm_test report_rhythm_test.cpp)
+target_compile_definitions(lapian_report_rhythm_test PRIVATE REPORT_TEST_CLIP="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/report-color-cut.mp4")
+lapian_apply_common_options(lapian_report_rhythm_test)
+target_link_libraries(lapian_report_rhythm_test PRIVATE lapian_film_analysis Qt6::Gui)
+lapian_copy_ffmpeg_dlls(lapian_report_rhythm_test)
+add_test(NAME lapian_report_rhythm_test COMMAND lapian_report_rhythm_test)
+
+add_executable(lapian_clip_export_test clip_export_test.cpp ../src/app/ClipExport.cpp)
+lapian_apply_common_options(lapian_clip_export_test)
+target_compile_definitions(lapian_clip_export_test PRIVATE CLIP_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/report-color-cut.mp4")
+target_link_libraries(lapian_clip_export_test PRIVATE lapian_media Qt6::Core)
+lapian_copy_clip_encoder(lapian_clip_export_test)
+lapian_copy_ffmpeg_dlls(lapian_clip_export_test)
+add_test(NAME lapian_clip_export_test COMMAND lapian_clip_export_test)
+add_test(NAME lapian_clip_export_preroll_test COMMAND lapian_clip_export_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/clip-edit-list.mp4")
+set_tests_properties(lapian_clip_export_test lapian_clip_export_preroll_test PROPERTIES TIMEOUT 60)

@@ -14,6 +14,7 @@
 
 #include "app/SnapshotImage.h"
 #include "media/SnapshotNaming.h"
+#include "media/SnapshotCollection.h"
 
 namespace {
 
@@ -182,6 +183,83 @@ void TestDirectoryFallback() {
   Check(!error.isEmpty(), "两个目录都不可写时给出错误");
 }
 
+void TestSnapshotCleanup() {
+  using namespace lapian::snapshot;
+  QTemporaryDir temp;
+  const QDir root(temp.path());
+  const QString video = root.filePath(QStringLiteral("clip.mp4"));
+  const QString pictures = root.filePath(QStringLiteral("Pictures"));
+  SnapshotCollection shots{QStringLiteral("clip"), LocalSnapshotDirectories(video, pictures), {}, 0};
+  QString error;
+  const QDir dir(ResolveSnapshotDirectory(video, pictures, &error).path);
+  auto write = [](const QString& path, const QByteArray& text = "png") {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(text) == text.size();
+  };
+  auto read = [](const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+  };
+
+  const auto first = dir.filePath(QStringLiteral("clip_f7_00-00-00-07.png"));
+  const auto duplicate = dir.filePath(QStringLiteral("clip_f7_00-00-00-07_1.png"));
+  const auto other = dir.filePath(QStringLiteral("clip_f9_f8_00-00-00-08.png"));
+  const auto hidden = dir.filePath(QStringLiteral(".user-note"));
+  const auto outside = root.filePath(QFileInfo(first).fileName());
+  Check(write(first) && write(duplicate) && write(other) && write(hidden) && write(outside),
+        "共享目录和其他文件夹中的夹具就绪");
+  Check(shots.Files().size() == 2, "共享目录仅列出当前视频的截图");
+  auto result = shots.Remove({first, first, other, outside}, false);
+  Check(result.removed == QStringList{first} && !result.errors.isEmpty() &&
+        QFileInfo::exists(duplicate) && QFileInfo::exists(outside) && QFileInfo::exists(other),
+        "只删除选中截图，忽略重复路径并拒绝其他视频和目录");
+  result = shots.Remove({duplicate}, false);
+  Check(result.errors.isEmpty() && dir.exists() && QFileInfo::exists(hidden),
+        "清理当前视频后保留其他文件");
+  QFile::remove(other);
+  Check(write(first), "再次添加当前视频截图");
+  shots.Remove({first}, false);
+  Check(dir.exists() && QFileInfo::exists(hidden), "隐藏文件独占时仍保留目录");
+  QFile::remove(hidden);
+#ifdef Q_OS_MACOS
+  Check(write(dir.filePath(QStringLiteral(".DS_Store"))), "模拟 Finder 浏览文件夹");
+#endif
+  Check(write(first), "添加最后一张截图");
+  result = shots.Remove({first}, false);
+  Check(result.errors.isEmpty() && !dir.exists() && root.exists(),
+        "最后一张截图清理后仅移除软件创建的叶子目录");
+  Check(QDir().mkpath(dir.path()) && write(first), "预先存在的目录夹具");
+  ResolveSnapshotDirectory(video, pictures, &error);
+  shots.Remove({first}, false);
+  Check(dir.exists(), "预先存在的目录默认保留");
+  Check(write(first), "补充旧版截图夹具");
+  shots.Remove({first}, true);
+  Check(!dir.exists(), "明确选择后移除清空的旧目录");
+
+  const QString bvid = QStringLiteral("BV123");
+  const QString online = root.filePath(QStringLiteral("online"));
+  const QDir album(ResolveOnlineSnapshotDirectory(bvid, pictures, online, &error).path);
+  SnapshotCollection part{bvid, OnlineSnapshotDirectories(bvid, pictures, online), bvid, 12};
+  const auto a = album.filePath(QStringLiteral("BV123_f0_00-00-00-00.png"));
+  const auto b = album.filePath(QStringLiteral("BV123_f1_00-00-00-01.png"));
+  const auto c = album.filePath(QStringLiteral("BV123_f2_00-00-00-02.png"));
+  Check(write(a) && write(b) && write(c) &&
+        AppendOnlineSnapshotIndex(album.path(), bvid, 12, 80, 7, 24, 0, 0, a, &error) &&
+        AppendOnlineSnapshotIndex(album.path(), bvid, 13, 80, 7, 24, 1, 41667, b, &error),
+        "在线索引写入两个分 P，并有一张缺少索引的截图");
+  Check(part.Files().size() == 2 && part.Files().contains(a) && part.Files().contains(c),
+        "其他分 P 隔离，漏写索引的截图可见");
+  result = part.Remove({a, c, b}, false);
+  const auto index = album.filePath(QStringLiteral("index.jsonl"));
+  Check(result.removed.size() == 2 && !result.errors.isEmpty() && QFileInfo::exists(b) &&
+        read(index).contains(QFileInfo(b).fileName().toUtf8()) &&
+        !read(index).contains(QFileInfo(a).fileName().toUtf8()), "部分清理后只保留其他分 P 的索引");
+  part.cid = 13;
+  result = part.Remove({b}, false);
+  Check(result.errors.isEmpty() && !album.exists() && QFileInfo(pictures).isDir(),
+        "最后一张在线截图及其清单和空目录一并清理");
+}
+
 void TestRotation() {
   using lapian::snapshot::NormalizeSnapshotRotation;
   using lapian::snapshot::RotateSnapshotImage;
@@ -233,6 +311,7 @@ int main() {
   TestNaming();
   TestParseFrame();
   TestDirectoryFallback();
+  TestSnapshotCleanup();
   TestRotation();
 
   if (g_failures > 0) {

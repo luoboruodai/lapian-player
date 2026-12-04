@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 
 #include <cstdint>
@@ -37,6 +38,7 @@ class MarkPanel : public QWidget {
   // 删除后选中最接近原帧的标记（优先 >= frame，否则最后一个）。
   void SelectNearFrame(std::int64_t frame);
   QString SelectedMarkId() const;
+  QStringList SelectedMarkIds() const;
 
   // T5.3：把编辑框里未提交的文本发给 markTextEdited；返回是否真的提交了修改。
   // 切换选中、切换文件、关窗之前必须调用。
@@ -65,6 +67,7 @@ class MarkPanel : public QWidget {
  signals:
   void markActivated(const QString& id, qint64 frame);
   void deleteRequested(const QString& id);
+  void deleteManyRequested(const QStringList& ids);
   // T5.3：标签/备注已提交（失焦、Enter、Ctrl+Enter、切换选中或显式 flush）。
   void markTextEdited(const QString& id, const QString& label, const QString& note);
 
@@ -75,11 +78,11 @@ class MarkPanel : public QWidget {
   void Rebuild();
   void ActivateItem(QTreeWidgetItem* item);
   void DeleteCurrent();
+  void CopySelectedFrames();
   void ShowContextMenu(const QPoint& pos);
   QTreeWidgetItem* ItemForId(const QString& id) const;
   void UpdateItemText(QTreeWidgetItem* item, const lapian::core::Mark& mark);
 
-  void HandleCurrentChanged(QTreeWidgetItem* current);
   void LoadEditorForCurrent();
   void ClearEditor();
   bool CommitEditor();

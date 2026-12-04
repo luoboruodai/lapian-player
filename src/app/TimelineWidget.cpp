@@ -795,18 +795,11 @@ void TimelineWidget::paintEvent(QPaintEvent* event) {
 
   const QRect ruler_rect(0, 0, width(), RulerHeight());
   painter.fillRect(rect(), QColor(QStringLiteral("#18181b")));
-  painter.fillRect(ruler_rect, QColor(QStringLiteral("#1c1c20")));
-  painter.setPen(QColor(QStringLiteral("#2b2b31")));
+  painter.fillRect(ruler_rect, QColor(lapian::ui::kColorSurface2));
+  painter.setPen(QColor(lapian::ui::kColorBorder));
   painter.drawLine(0, RulerHeight() - 1, width(), RulerHeight() - 1);
 
   if (model_.frame_count() <= 0) {
-    painter.setPen(QColor(QStringLiteral("#777781")));
-    QFont hint_font = painter.font();
-    hint_font.setPointSizeF(9.0);
-    painter.setFont(hint_font);
-    painter.drawText(ruler_rect.adjusted(12, 0, -12, 0),
-                     Qt::AlignLeft | Qt::AlignVCenter,
-                     QStringLiteral("打开视频后显示帧刻度与波形"));
     return;
   }
 
@@ -847,7 +840,7 @@ void TimelineWidget::paintEvent(QPaintEvent* event) {
     if (label_x >= static_cast<double>(width())) {
       continue;
     }
-    painter.setPen(QColor(QStringLiteral("#a8a8b2")));
+    painter.setPen(QColor(lapian::ui::kColorTextDim));
     painter.drawText(QRectF(label_x, label_top,
                             static_cast<double>(width()) - label_x,
                             label_height),

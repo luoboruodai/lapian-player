@@ -76,7 +76,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Clean
 ## 6. 依赖策略
 
 - **Qt**：只链接 Core/Gui/Widgets；不用 QML/WebEngine/Multimedia。版本锁 6.8 LTS 系列。
-- **FFmpeg**：LGPL-2.1+、动态链接、最小构建，`--disable-network`，不启用 GPL/Nonfree；只保留 file 协议、mov/matroska 解封装、H.264/HEVC/VP9/AV1 与 AAC/MP3/Opus/PCM 解码、D3D11VA、swscale/swresample。
+- **FFmpeg**：使用 LGPL 动态库，启用本地媒体的解封装器、解析器和解码器。协议限于 file 和 pipe。Windows 的 AV1 硬解使用 D3D11VA，软解使用 dav1d。构建 dav1d 需要 PATH 中可用的 Windows 原生 Meson 和 Ninja。
 - **Catch2**：T1.1 引入帧数学单测时再加；T0.1 用零依赖冒烟测试（`tests\smoke.cpp`）保证 CTest 通路。
 - **升级规则**：依赖升级必须单独成一个任务，更新本文件 + 重测 P12 体积 + 重新跑 `check-imports.ps1`。
 
@@ -94,14 +94,15 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Clean
 | CMake / Ninja | 4.4.5 / 1.13.2 | 构建系统 |
 | Qt | 6.12.0（Homebrew，LGPL-3.0） | Core / Gui / Widgets |
 | FFmpeg | 9.0.2 官方源码，最小 LGPL 动态构建 | 解封装、软件解码与色彩转换 |
+| dav1d | 1.5.4（Homebrew，BSD-2-Clause） | AV1 软件解码，随 App 打包 |
 | SoundTouch | 2.4.1（Homebrew，LGPL-2.1） | 变速音高保持 |
 | libcurl | 8.23.0（Homebrew，curl/X11） | HTTPS API 与 CDN Range 下载 |
 | Python | 3 | 打包依赖、归档与校验检查 |
 
-`./scripts/build-macos.sh` 在缺少最小 FFmpeg 时调用 `./scripts/build-ffmpeg-macos.sh`，
+`./scripts/build-macos.sh` 在缺少含 dav1d 的 FFmpeg 时调用 `./scripts/build-ffmpeg-macos.sh`，
 从 `https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz` 获取源码并核验 SHA-256
 `8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e`。
-仅构建 mov、matroska 解封装及所需解码器，禁用网络、GPL、version3、nonfree、
+播放器与片段导出器共享本项目构建的 FFmpeg 动态库。启用 FFmpeg 可用的本地解封装器、解码器及码流解析器，包含 AVI、MPEG-TS、MXF、ProRes 和 AV1。AV1 由 dav1d 在 CPU 上解码。导出使用 VideoToolbox H.264、AAC 与 MP4。构建禁用网络、GPL、version3、nonfree、
 x264/x265 和不需要的外部组件。不要使用 Homebrew 的 GPL-enabled FFmpeg 代替本发布输入。
 
 `./scripts/package-macos.sh` 使用 macdeployqt 收集运行时依赖，排除未使用的 QML、

@@ -97,6 +97,7 @@ struct VideoDecoder::Impl {
   int video_stream = -1;
   int bit_depth = 8;
   bool hardware_active = false;
+  bool at_input_start = false;
   bool eof_sent = false;
   bool packet_valid = false;
   std::string path;
@@ -127,6 +128,7 @@ struct VideoDecoder::Impl {
     video_stream = -1;
     bit_depth = 8;
     hardware_active = false;
+    at_input_start = false;
     eof_sent = false;
     packet_valid = false;
     extra_hw_frames_override = -1;
@@ -143,6 +145,9 @@ struct VideoDecoder::Impl {
     if (ret < 0) {
       *error = "打开文件失败: " + AvErrorText(ret);
       return false;
+    }
+    if (raw_format->iformat == av_find_input_format("mpeg")) {
+      raw_format->flags |= AVFMT_FLAG_GENPTS;
     }
     const int info_ret = avformat_find_stream_info(raw_format, nullptr);
     if (info_ret < 0) {
@@ -175,7 +180,8 @@ struct VideoDecoder::Impl {
     if (selected < 0) {
       for (unsigned int i = 0; i < input_format->nb_streams; ++i) {
         if (input_format->streams[i]->codecpar != nullptr &&
-            input_format->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+            input_format->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+            !(input_format->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
           selected = static_cast<int>(i);
           break;
         }
@@ -183,10 +189,7 @@ struct VideoDecoder::Impl {
     }
     if (selected < 0 || selected >= static_cast<int>(input_format->nb_streams)) {
       *error = "找不到视频流";
-      if (take_ownership) {
-        avformat_close_input(&input_format);
-      }
-      return false;
+      return false;  // Ownership transfers only after a successful open.
     }
 
     AVStream* stream = input_format->streams[selected];
@@ -195,13 +198,31 @@ struct VideoDecoder::Impl {
       *error = "指定流不是视频流";
       return false;
     }
-    const AVCodec* codec = avcodec_find_decoder(parameters->codec_id);
-    if (codec == nullptr) {
-      *error = "没有可用的视频解码器";
+    const AVCodec* software_codec = nullptr;
+    if (parameters->codec_id == AV_CODEC_ID_AV1) {
+      software_codec = avcodec_find_decoder_by_name("libdav1d");
+    }
+    if (!software_codec) software_codec = avcodec_find_decoder(parameters->codec_id);
+    if (software_codec == nullptr) {
+      *error = std::string("没有可用的视频解码器: ") + avcodec_get_name(parameters->codec_id);
       return false;
     }
 
     auto create_context = [&](bool hardware) -> AVCodecContext* {
+      const AVCodec* codec = software_codec;
+#ifdef _WIN32
+      if (hardware) {
+        // The native AV1 decoder supplies D3D11VA. The default dav1d decoder
+        // supplies software frames if the device cannot decode this stream.
+        if (parameters->codec_id == AV_CODEC_ID_AV1) codec = avcodec_find_decoder_by_name("av1");
+        if (!codec) return nullptr;
+        for (int i = 0;; ++i) {
+          const AVCodecHWConfig* config = avcodec_get_hw_config(codec, i);
+          if (!config) return nullptr;
+          if (config->pix_fmt == AV_PIX_FMT_D3D11) break;
+        }
+      }
+#endif
       AVCodecContext* context = avcodec_alloc_context3(codec);
       if (context == nullptr) {
         return nullptr;
@@ -314,6 +335,9 @@ struct VideoDecoder::Impl {
     Close();
     format = input_format;
     owns_format = take_ownership;
+    // A freshly opened file still has its probe packets buffered, including
+    // MPEG sequence headers that a seek to the first presentation time can skip.
+    at_input_start = take_ownership;
     decoder = decoder_holder;
     frame = frame_holder;
     packet = packet_holder;
@@ -372,6 +396,21 @@ struct VideoDecoder::Impl {
     return true;
   }
 
+  int SeekDemuxer(std::int64_t target, bool exact_keyframe) {
+    const auto start = format->streams[video_stream]->start_time;
+    if (owns_format && start != AV_NOPTS_VALUE && target <= start &&
+        (format->iformat == av_find_input_format("mpegts") ||
+         format->iformat == av_find_input_format("mpeg"))) {
+      // The sequence header precedes the first PTS in these containers.
+      if (av_seek_frame(format, -1, 0, AVSEEK_FLAG_BYTE) >= 0) return 0;
+    }
+    if (exact_keyframe) {
+      return avformat_seek_file(format, video_stream, target, target, target,
+                                AVSEEK_FLAG_BACKWARD);
+    }
+    return av_seek_frame(format, video_stream, target, AVSEEK_FLAG_BACKWARD);
+  }
+
   bool DecodeInternal(bool seek_first, DecodedFrameInfo* info, std::string* error) {
     if (!IsOpen()) {
       *error = "解码器未打开";
@@ -382,18 +421,20 @@ struct VideoDecoder::Impl {
       return false;
     }
 
-    if (seek_first) {
+    if (seek_first && !at_input_start) {
       const std::int64_t start =
           format->streams[video_stream]->start_time != AV_NOPTS_VALUE
               ? format->streams[video_stream]->start_time
               : 0;
       // 失败也不致命：open 后通常已在文件开头，继续读即可。
-      if (av_seek_frame(format, video_stream, start, AVSEEK_FLAG_BACKWARD) >= 0) {
+      if (SeekDemuxer(start, false) >= 0) {
         avcodec_flush_buffers(decoder);
+        av_packet_unref(packet);
       }
       eof_sent = false;
       packet_valid = false;
     }
+    at_input_start = false;
     av_frame_unref(frame);
 
     for (int guard = 0; guard < 1'000'000; ++guard) {
@@ -463,12 +504,14 @@ struct VideoDecoder::Impl {
     }
     const AVRational time_base = format->streams[video_stream]->time_base;
     const std::int64_t target = av_rescale_q(pts_us, AV_TIME_BASE_Q, time_base);
-    const int ret = av_seek_frame(format, video_stream, target, AVSEEK_FLAG_BACKWARD);
+    const int ret = SeekDemuxer(target, false);
     if (ret < 0) {
       *error = "seek 失败: " + AvErrorText(ret);
       return false;
     }
+    at_input_start = false;
     avcodec_flush_buffers(decoder);
+    av_packet_unref(packet);
     av_frame_unref(frame);
     eof_sent = false;
     packet_valid = false;
@@ -485,13 +528,14 @@ struct VideoDecoder::Impl {
     // fMP4 的 av_seek_frame 会把“正好是关键帧”的时间戳落到前一个关键帧
     // （DASH 5s GOP 实测早 5s）。把 min/ts/max 都钉在目标时间戳，demuxer
     // 只能落在该关键帧；失败时退回宽松 seek，由调用方按 PTS 校验。
-    int ret = avformat_seek_file(format, video_stream, target, target, target,
-                                 AVSEEK_FLAG_BACKWARD);
+    const int ret = SeekDemuxer(target, true);
     if (ret < 0) {
       *error = "关键帧 seek 失败: " + AvErrorText(ret);
       return false;
     }
+    at_input_start = false;
     avcodec_flush_buffers(decoder);
+    av_packet_unref(packet);
     av_frame_unref(frame);
     eof_sent = false;
     packet_valid = false;
@@ -624,7 +668,7 @@ bool VideoDecoder::DecodeFirstFrame(DecodedFrameInfo* info, std::string* error) 
     const std::string hardware_error = *error;
     std::string fallback_error;
     if (impl_->ReopenSoftware(&fallback_error) &&
-        impl_->DecodeInternal(true, info, error)) {
+        impl_->DecodeInternal(true, info, &fallback_error)) {
       return true;
     }
     *error = hardware_error + "; 软解回退失败: " + fallback_error;

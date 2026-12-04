@@ -35,7 +35,8 @@ class TransportBar : public QWidget {
   // 既有 QAction：动作是 enabled/checked 的唯一真源。
   void BindActions(QAction* play, QAction* prev, QAction* next, QAction* loop_in,
                    QAction* loop_out, QAction* loop_toggle, QAction* waveform,
-                   QAction* mark, QAction* snapshot, QAction* fullscreen,
+                   QAction* mark, QAction* export_clip, QAction* snapshot,
+                   QAction* fullscreen,
                    QAction* mute);
 
   // 全部是 MainWindow 里已有的原对象（保留 objectName 与 getter）。
@@ -103,7 +104,10 @@ class TransportBar : public QWidget {
   QWidget* MakeSeparator(QWidget* parent);
   void UpdatePlayGlyph();
   void UpdateNarrowState();
+  void UpdatePlayAlignment();
   void ApplyReadoutFont(bool small);
+  void UpdateFrameWidth();
+  void UpdateReadoutWidth();
   void BeginTimecodeEdit();
   void FinishTimecodeEdit(bool commit);
   void ShowSpeedMenu();
@@ -144,6 +148,7 @@ class TransportBar : public QWidget {
   QToolButton* loop_button_ = nullptr;
   QToolButton* wave_button_ = nullptr;
   QToolButton* mark_button_ = nullptr;
+  QToolButton* export_button_ = nullptr;
   QToolButton* snap_button_ = nullptr;
   QToolButton* full_button_ = nullptr;
   QToolButton* inspector_button_ = nullptr;
@@ -163,6 +168,8 @@ class TransportBar : public QWidget {
   bool editing_timecode_ = false;
   bool fullscreen_active_ = false;
   double readout_px_ = 26.0;
+  int frame_digits_reserved_ = 1;
+  qint64 current_frame_index_ = -1;
 
   lapian::ui::Tokens tokens_ = lapian::ui::TokensFor(lapian::ui::Density::kRegular);
 };

@@ -3,8 +3,10 @@
 
 中文
 ----
-本地模式不联网：打开本地视频、播放、逐帧、波形、标记/备注、截图、设置和退出
-不会发起网络请求。只有提交 BV/URL 或点击扫码登录时才启用在线网络栈。
+本地播放、逐帧、波形、标记、截图和 PDF 导出均可离线使用。
+在报告窗口点击「生成草稿」后，片名、填写的资料和正文、标记备注、逐帧统计、片中文字识别摘要以及所选画面（默认逐帧发送连续缩图、全部标记与截图，也可选择关键帧取样或含音轨的视频小样）
+会发送至你指定的模型接口。点击「连接」会向该服务提交密钥以读取模型清单。
+首次连接成功后，手动输入的 API Key 会按服务商保存到 macOS 钥匙串或 Windows 凭据管理器。自定义接口按地址分别保存。模型设置里可清除所选服务商的配置。
 
 在线模式：
 - 提交 BV/URL 后访问 api.bilibili.com，读取公开元数据、播放地址、清晰度和登录状态。
@@ -41,9 +43,11 @@ Windows 卸载器保留设置、在线记录、凭据、marks、截图和 sideca
 
 English
 -------
-Local mode makes no network requests. Opening local videos, playback, frame stepping,
-waveforms, marks, notes, snapshots, settings and quitting do not use the network.
-The online stack is used only after you submit a BV/URL or start QR login.
+Local playback, frame stepping, waveforms, notes, snapshots and PDF export work offline.
+Generate Draft sends report materials, measurements and OCR excerpts to your configured service. By default every frame is sent in chronological image sheets, along with all marks and snapshots. Other options send sampled images or a supported whole-film proxy with audio.
+Connect sends the entered key to the selected provider to list its models. After a successful connection, manually entered keys are saved in macOS Keychain
+or Windows Credential Manager, separately for each provider or custom endpoint.
+You can clear the selected provider’s configuration in model settings.
 
 Online mode:
 - Submitting a BV/URL contacts api.bilibili.com for public metadata, stream URLs,

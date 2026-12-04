@@ -15,7 +15,8 @@
 | 组件 | 版本 | 许可 | 链接方式 | 许可文本 |
 |---|---|---|---|---|
 | Qt（Core/Gui/Widgets） | 6.8.3 | LGPL-3.0 / GPL-3.0 双许可，本项目按 LGPL-3.0 使用 | 动态链接（DLL） | `licenses/LGPL-3.0.txt`、`licenses/GPL-3.0.txt` |
-| FFmpeg（avformat/avcodec/avutil/swscale/swresample） | 7.1.x（最小构建，LGPL，`--disable-gpl`） | LGPL-2.1-or-later | 动态链接（DLL） | `licenses/LGPL-2.1.txt` |
+| FFmpeg（ffmpeg、avformat/avcodec/avutil/avfilter/swscale/swresample） | 7.1.1（LGPL，`--disable-gpl`；新构建启用本地格式兼容） | LGPL-2.1-or-later | 动态链接（DLL） | `licenses/LGPL-2.1.txt` |
+| dav1d（Windows AV1 软件解码） | 1.5.4 | BSD-2-Clause | 静态编入 FFmpeg 的 `avcodec.dll` | `licenses/dav1d-COPYING.txt` |
 | SoundTouch（变速音高保持） | 2.3.3 | LGPL-2.1 | 动态链接（`SoundTouch.dll`） | `licenses/SoundTouch-COPYING.txt` |
 | Visual C++ 运行库（vcruntime140、msvcp140 等） | VS 2022 17.14 | Microsoft 可再发行组件条款 | 动态链接 | 随安装包附微软再发行许可 |
 | qrcodegen（Project Nayuki QR-Code-generator，vendored 源码） | commit `3c6d0b3`（2026-08-31） | MIT | 静态编译进主程序（无新增 DLL） | `licenses/qrcodegen.txt` |
@@ -39,6 +40,12 @@ D3D11 / DXGI / D3D11VA / WASAPI / WIC / WinHTTP 均来自 Windows SDK，
 `{app}`）不包含 QtNetwork、TLS 插件或 winhttp/wininet/urlmon 的静态导入。
 Inno 生成的卸载器位于 `{app}` 外的独立目录，其二进制静态导入 winhttp，
 但安装/卸载实测 0 TCP/UDP（见 `docs/perf/v2-online-packaging.md` §7/§10）。
+
+Windows 格式兼容构建使用 VideoLAN 官方 dav1d 1.5.4 源码归档
+`https://code.videolan.org/videolan/dav1d/-/archive/1.5.4/dav1d-1.5.4.tar.bz2`
+（SHA-256 `2abfb0c89212e6e4733a54e0ae509ec00a5b845a6360946f918806e14aedb011`），
+由 `scripts/build-ffmpeg.ps1` 以 MSVC 构建静态库并编入可替换的 FFmpeg 动态库。
+归档中的 `COPYING` 原文保存在 `licenses/dav1d-COPYING.txt`。旧版发布包不因本构建脚本更新而改变。
 
 ## 合规要点
 

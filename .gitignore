@@ -37,3 +37,8 @@ desktop.ini
 # Python 缓存
 __pycache__/
 *.pyc
+
+# 本机交接、验收工作区与临时产物
+/PROJECT.md
+/work/
+/ffbuild/

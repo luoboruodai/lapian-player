@@ -128,6 +128,11 @@ bool FrameIndex::BuildFromFile(const std::string& utf8_path, int video_stream_in
         }
       });
 
+  // Program streams can omit the last PTS. Substituting DTS would merge
+  // that frame with its predecessor when the index is sorted.
+  if (format->iformat == av_find_input_format("mpeg")) {
+    format->flags |= AVFMT_FLAG_GENPTS;
+  }
   ret = avformat_find_stream_info(format, nullptr);
   if (ret < 0) {
     if (error != nullptr) {
@@ -140,7 +145,8 @@ bool FrameIndex::BuildFromFile(const std::string& utf8_path, int video_stream_in
   if (selected < 0) {
     for (unsigned int i = 0; i < format->nb_streams; ++i) {
       if (format->streams[i]->codecpar != nullptr &&
-          format->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+          format->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+          !(format->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
         selected = static_cast<int>(i);
         break;
       }
@@ -197,7 +203,9 @@ bool FrameIndex::BuildFromFile(const std::string& utf8_path, int video_stream_in
       }
       return false;
     }
-    if (packet->stream_index != selected) {
+    // Edit lists can retain packets needed to decode the first visible frame.
+    // FFmpeg feeds those packets to the decoder but never presents them.
+    if (packet->stream_index != selected || (packet->flags & AV_PKT_FLAG_DISCARD)) {
       av_packet_unref(packet);
       continue;
     }

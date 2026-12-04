@@ -743,11 +743,12 @@ void TestWaveformRender() {
     widget.render(&painter);
   }
 
+  const QColor wave(QStringLiteral("#7aa2f7"));
   int waveform_pixels = 0;
   for (int y = 58; y < 114; ++y) {
     for (int x = 800; x < 808; ++x) {
       const QColor color = image.pixelColor(x, y);
-      if (color.blue() > 150 && color.blue() > color.red() + 40) {
+      if (color == wave) {
         ++waveform_pixels;
       }
     }
@@ -790,6 +791,7 @@ void TestLoopRender() {
     return count > 0 ? static_cast<double>(sum) / count : 0.0;
   };
 
+  const QImage bare = render();
   // A=11/B=21：边界 x=88/176 不与主刻度（每 10 帧 x=80/160）重合，
   // 区间内取 x=120、y=30（次刻度从 y=36 起，不干扰）。
   LoopRange range;
@@ -803,7 +805,7 @@ void TestLoopRender() {
   const QColor edge = image.pixelColor(88, 24);
   Check(inside.green() > inside.red() && inside.green() > inside.blue(),
         "未开循环时 A/B 区间内出现淡色条");
-  Check(outside.green() <= 30, "区间外保持时间轴底色");
+  Check(outside == bare.pixelColor(40, 24), "区间外保持时间轴底色");
   Check(edge.green() > edge.red() + 20, "入点 A 处画边界线");
   const double tag_green = average_green(image, 91, 102, 42, 53);
   Check(tag_green > 90.0, "入点标签块可见");
@@ -824,14 +826,14 @@ void TestLoopRender() {
   a_only.SetIn(11);
   widget.SetLoopRange(a_only);
   image = render();
-  Check(image.pixelColor(120, 24).green() <= 30, "只有 A 时不画区间色条");
+  Check(image.pixelColor(120, 24) == bare.pixelColor(120, 24), "只有 A 时不画区间色条");
   Check(image.pixelColor(88, 24).green() > 50, "只有 A 时仍画入点线");
 
   LoopRange empty;
   widget.SetLoopRange(empty);
   image = render();
-  Check(image.pixelColor(88, 24).green() <= 30, "清除 A/B 后色条与边界线消失");
-  Check(average_green(image, 91, 102, 42, 53) < 60.0, "清除 A/B 后 A 标签消失");
+  Check(image.pixelColor(88, 24) == bare.pixelColor(88, 24), "清除 A/B 后色条与边界线消失");
+  Check(average_green(image, 91, 102, 42, 53) == average_green(bare, 91, 102, 42, 53), "清除 A/B 后 A 标签消失");
 }
 
 void TestMarkRenderAndHit() {
@@ -857,7 +859,7 @@ void TestMarkRenderAndHit() {
   const QColor background = image.pixelColor(40, 40);
   Check(marker_line.red() > marker_line.green() + 20,
         "帧 33 标记画粉色竖线");
-  Check(marker_flag.red() > 200 && marker_flag.green() < 160,
+  Check(marker_flag.red() > marker_flag.green() + 40 && marker_flag.red() > background.red() + 80,
         "标记顶部小旗可见");
   Check(background.red() < 80, "无标记区域保持底色");
 

@@ -287,7 +287,8 @@ MediaProbeResult ProbeFormatCommon(AVFormatContext* format,
     if (parameters == nullptr) {
       continue;
     }
-    if (video_index < 0 && parameters->codec_type == AVMEDIA_TYPE_VIDEO) {
+    if (video_index < 0 && parameters->codec_type == AVMEDIA_TYPE_VIDEO &&
+        !(format->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
       video_index = static_cast<int>(i);
     } else if (audio_index < 0 && parameters->codec_type == AVMEDIA_TYPE_AUDIO) {
       audio_index = static_cast<int>(i);

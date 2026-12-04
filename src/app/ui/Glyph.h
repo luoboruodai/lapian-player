@@ -36,6 +36,8 @@ enum class GlyphId {
   kSettings,
   kClock,
   kPlus,
+  kMinus,
+  kFitWidth,
   kChevronUp,
   kChevronDown,
   kChevronLeft,
@@ -45,6 +47,9 @@ enum class GlyphId {
   kCheck,
   kFilter,
   kFolder,
+  kReport,
+  kPencil,
+  kExport,
 };
 
 // 以逻辑像素 size 绘制（内部按 devicePixelRatio 放大）。

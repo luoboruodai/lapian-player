@@ -73,13 +73,12 @@ $windeployqt = Join-Path $QtRoot 'bin\windeployqt.exe'
 if (-not (Test-Path $windeployqt)) { throw "找不到 windeployqt.exe：$windeployqt" }
 Invoke-Tool -Exe $windeployqt -Arguments @('--release', '--no-translations', '--compiler-runtime', '--dir', $DistDir, (Join-Path $DistDir 'lapian.exe')) -Description 'windeployqt'
 
-# 首期不做网络/触摸/OpenGL：删掉 windeployqt 多带的模块，避免把网络能力带进发布包。
-# check-imports.ps1 会断言这些文件不存在。
-foreach ($name in @('Qt6Network.dll', 'D3dcompiler_47.dll')) {
+# 保留报告模型接口所需的 Qt Network 和 TLS 插件。
+foreach ($name in @('D3dcompiler_47.dll')) {
   $path = Join-Path $DistDir $name
   if (Test-Path $path) { Remove-Item -LiteralPath $path -Force }
 }
-foreach ($dir in @('tls', 'networkinformation', 'generic')) {
+foreach ($dir in @('generic')) {
   $path = Join-Path $DistDir $dir
   if (Test-Path $path) { Remove-Item -LiteralPath $path -Recurse -Force }
 }
@@ -110,7 +109,8 @@ if (-not (Test-Path $soundTouchDll)) {
   throw 'Missing SoundTouch runtime; run scripts\build-soundtouch.ps1 first.'
 }
 Copy-Item -LiteralPath $soundTouchDll -Destination $DistDir -Force
-foreach ($pattern in @('avformat*.dll', 'avcodec*.dll', 'avutil*.dll', 'swscale*.dll', 'swresample*.dll')) {
+Copy-Item -LiteralPath (Join-Path $ffmpegBin 'ffmpeg.exe') -Destination (Join-Path $DistDir 'lapian-clip-ffmpeg.exe')
+foreach ($pattern in @('avfilter*.dll', 'avformat*.dll', 'avcodec*.dll', 'avutil*.dll', 'swscale*.dll', 'swresample*.dll')) {
   $dlls = @(Get-ChildItem -LiteralPath $ffmpegBin -Filter $pattern -ErrorAction SilentlyContinue)
   if ($dlls.Count -eq 0) { throw "缺少 FFmpeg 运行时：$ffmpegBin\$pattern" }
   foreach ($dll in $dlls) {
@@ -118,7 +118,7 @@ foreach ($pattern in @('avformat*.dll', 'avcodec*.dll', 'avutil*.dll', 'swscale*
   }
 }
 
-Write-Host '=== 7/7 环境自检 + 无网络导入检查 + 体积 ==='
+Write-Host '=== 7/7 环境自检 + 网络导入检查 + 体积 ==='
 Invoke-Tool -Exe (Join-Path $DistDir 'lapian_env_check.exe') -Arguments @() -Description '环境自检'
 
 & (Join-Path $PSScriptRoot 'check-imports.ps1') -DistDir $DistDir -AllowPrebuiltFfmpeg:($FfmpegRoot -like '*\prebuilt\*')

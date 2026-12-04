@@ -56,8 +56,6 @@ class TimelinePanel : public QWidget {
 
  private:
   QWidget* head_ = nullptr;
-  QLabel* work_meta_ = nullptr;
-  QLabel* view_meta_ = nullptr;
   QToolButton* zoom_out_ = nullptr;
   QToolButton* zoom_in_ = nullptr;
   QToolButton* fit_ = nullptr;

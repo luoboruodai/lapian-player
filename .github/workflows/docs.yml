@@ -24,6 +24,8 @@ jobs:
           big=$(find . -path ./.git -prune -o -type f -size +5M -print)
           if [ -n "$big" ]; then echo "以下文件超过 5MB："; echo "$big"; exit 1; fi
           bad=$(git ls-files | grep -E '\.(pyc|pdb|exe|dll|zip|7z|mp4|yuv)$|__pycache__/|third_party/|^build/|^dist/|^out/|^media/|\.lapian(-workrange)?\.json$' || true)
+          # Only the four small synthetic MP4s used by the offline decoding tests ship in Git.
+          bad=$(printf '%s\n' "$bad" | grep -vxF -e tests/fixtures/av1-soft.mp4 -e tests/fixtures/clip-edit-list.mp4 -e tests/fixtures/report-color-cut.mp4 -e tests/fixtures/report-wipe.mp4 || true)
           if [ -n "$bad" ]; then echo "这些文件不应入库："; echo "$bad"; exit 1; fi
 
       - name: 凭据扫描
@@ -39,7 +41,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, re, sys, urllib.parse
-          files = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md"]
+          files = ["README.md", "README.en.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md"]
           for root, _, names in os.walk("docs"):
               files += [os.path.join(root, n) for n in names if n.endswith(".md")]
           bad = []

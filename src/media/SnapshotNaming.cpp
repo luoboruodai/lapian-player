@@ -1,4 +1,7 @@
 #include "media/SnapshotNaming.h"
+#include "media/SnapshotCollection.h"
+
+#include <QLockFile>
 
 #include <QDateTime>
 #include <QDir>
@@ -58,7 +61,11 @@ bool IsWritableDirectory(const QString& path) {
   }
   const QFileInfo info(path);
   if (!info.exists()) {
-    if (!QDir().mkpath(path)) {
+    const QDir parent = info.absoluteDir();
+    if (!QDir().mkpath(parent.absolutePath())) return false;
+    if (parent.mkdir(info.fileName())) {
+      RecordCreatedSnapshotDirectory(path);
+    } else if (!QFileInfo(path).isDir()) {
       return false;
     }
   } else if (!info.isDir()) {
@@ -86,6 +93,18 @@ QString DefaultAppDataOnlineRoot() {
     appdata = QDir::homePath() + QStringLiteral("/AppData/Roaming");
   }
   return QDir(appdata).filePath(QString::fromUtf8("拉片软件/online"));
+}
+
+QString PicturesRoot(const QString& pictures_root) {
+  QString pictures = pictures_root;
+  if (pictures.isEmpty()) {
+    pictures = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+  }
+  if (pictures.isEmpty()) {
+    pictures = QDir::homePath() + QStringLiteral("/Pictures");
+  }
+  pictures = QFileInfo(pictures).absoluteFilePath();
+  return pictures;
 }
 
 }  // namespace
@@ -162,26 +181,40 @@ QString SnapshotFileName(const QString& base_name, int sequence) {
   return QStringLiteral("%1_%2.png").arg(base_name).arg(sequence);
 }
 
-std::int64_t ParseSnapshotFrameFromName(const QString& file_name) {
+std::int64_t ParseSnapshotFrameFromName(const QString& file_name, QString* base) {
   // 贪婪的 ^.* 让 "_f<数字>_<时间码>" 匹配到**最后**一处，避免视频名里
   // 恰好带 "_f123_00-00-00-00" 时解析错位置。
   static const QRegularExpression pattern(
-      QStringLiteral(R"(^.*_f(\d{1,19})_\d{2}-\d{2}-\d{2}-\d{2}(?:_\d+)?\.png$)"),
+      QStringLiteral(R"(^(.*)_f(\d{1,19})_\d{2}-\d{2}-\d{2}-\d{2}(?:_\d+)?\.png$)"),
       QRegularExpression::CaseInsensitiveOption);
   const QRegularExpressionMatch match = pattern.match(file_name);
   if (!match.hasMatch()) {
     return -1;
   }
   bool ok = false;
-  const qlonglong frame = match.captured(1).toLongLong(&ok);
+  const qlonglong frame = match.captured(2).toLongLong(&ok);
   if (!ok || frame < 0) {
     return -1;
   }
+  if (base) *base = match.captured(1);
   return static_cast<std::int64_t>(frame);
 }
 
 QString SnapshotFilePath(const QString& directory, const QString& base_name, int sequence) {
   return QDir(directory).filePath(SnapshotFileName(base_name, sequence));
+}
+
+QStringList LocalSnapshotDirectories(const QString& video, const QString& pictures) {
+  return {QFileInfo(video).absoluteDir().filePath(QStringLiteral("snapshots")),
+          QDir(PicturesRoot(pictures)).filePath(QStringLiteral("拉片软件"))};
+}
+
+QStringList OnlineSnapshotDirectories(const QString& bvid, const QString& pictures,
+                                      const QString& onlineRoot) {
+  const QString base = SanitizeSnapshotBaseName(bvid);
+  const QString root = onlineRoot.isEmpty() ? DefaultAppDataOnlineRoot() : onlineRoot;
+  return {QDir(PicturesRoot(pictures)).filePath(QStringLiteral("拉片软件/%1").arg(base)),
+          QDir(root).filePath(QStringLiteral("snapshots/%1").arg(base))};
 }
 
 SnapshotDirectory ResolveSnapshotDirectory(const QString& video_path,
@@ -200,21 +233,14 @@ SnapshotDirectory ResolveSnapshotDirectory(const QString& video_path,
     return result;
   }
 
-  const QString primary = QDir(video_dir).filePath(QStringLiteral("snapshots"));
+  const auto directories = LocalSnapshotDirectories(video_path, pictures_root);
+  const QString& primary = directories.first();
   if (IsWritableDirectory(primary)) {
     result.path = primary;
     return result;
   }
 
-  QString pictures = pictures_root;
-  if (pictures.isEmpty()) {
-    pictures = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
-  }
-  if (pictures.isEmpty()) {
-    pictures = QDir::homePath() + QStringLiteral("/Pictures");
-  }
-  pictures = QFileInfo(pictures).absoluteFilePath();
-  const QString fallback = QDir(pictures).filePath(QStringLiteral("拉片软件"));
+  const QString& fallback = directories.last();
   if (IsWritableDirectory(fallback)) {
     result.path = fallback;
     result.fallback = true;
@@ -246,26 +272,14 @@ OnlineSnapshotDirectory ResolveOnlineSnapshotDirectory(
     return result;
   }
 
-  QString pictures = pictures_root;
-  if (pictures.isEmpty()) {
-    pictures = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
-  }
-  if (pictures.isEmpty()) {
-    pictures = QDir::homePath() + QStringLiteral("/Pictures");
-  }
-  pictures = QFileInfo(pictures).absoluteFilePath();
-  const QString primary =
-      QDir(pictures).filePath(QStringLiteral("拉片软件/%1").arg(safe_bvid));
+  const auto directories = OnlineSnapshotDirectories(bvid, pictures_root, appdata_online_root);
+  const QString& primary = directories.first();
   if (IsWritableDirectory(primary)) {
     result.path = primary;
     return result;
   }
 
-  const QString appdata = appdata_online_root.isEmpty()
-                              ? DefaultAppDataOnlineRoot()
-                              : appdata_online_root;
-  const QString fallback = QDir(appdata).filePath(
-      QStringLiteral("snapshots/%1").arg(safe_bvid));
+  const QString& fallback = directories.last();
   if (IsWritableDirectory(fallback)) {
     result.path = fallback;
     result.fallback = true;
@@ -319,6 +333,11 @@ bool AppendOnlineSnapshotIndex(const QString& directory, const QString& bvid,
   line.append('\n');
 
   const QString index_path = QDir(directory).filePath(QStringLiteral("index.jsonl"));
+  QLockFile lock(index_path + QStringLiteral(".lock"));
+  if (!lock.tryLock(3000) || QFileInfo(index_path).isSymLink()) {
+    if (error) *error = QStringLiteral("截图清单不可写：%1").arg(index_path);
+    return false;
+  }
   QFile index(index_path);
   if (!index.open(QIODevice::ReadWrite | QIODevice::Append)) {
     if (error != nullptr) {

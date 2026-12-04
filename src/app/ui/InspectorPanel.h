@@ -1,6 +1,9 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
+#include <QSet>
+#include <QPoint>
 #include <QVector>
 #include <QWidget>
 
@@ -10,9 +13,11 @@
 
 class QAbstractButton;
 class QAction;
+class QEvent;
 class QGridLayout;
 class QLabel;
 class QResizeEvent;
+class QRubberBand;
 class QScrollArea;
 class QStackedWidget;
 class QTableWidget;
@@ -76,6 +81,7 @@ class InspectorPanel : public QWidget {
   void SetMarkCount(int count);
   void SetShotCount(int count);
   void SetShotItems(const QVector<ShotItem>& items);
+  QStringList SelectedShotPaths() const;
   void SetInfoRows(const QVector<InfoRow>& rows);
   void SetStorageText(const QString& text, bool warning);
 
@@ -89,9 +95,12 @@ class InspectorPanel : public QWidget {
   void collapseRequested();
   void expandRequested();
   void shotActivated(qint64 frame, const QString& path);
+  void openShotFolderRequested(const QString& path);
+  void deleteShotsRequested(const QStringList& paths);
   void tabChanged(int tab);
 
  protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
 
  private:
@@ -100,6 +109,9 @@ class InspectorPanel : public QWidget {
   void UpdateStoreElide();
   void UpdateShotGeometry();
   void RebuildShotTiles();
+  void RefreshShotTileSelection();
+  void UpdateShotSelection(const QRect& area);
+  void ShowShotContextMenu(const QString& path, const QPoint& global_pos);
   void SetCurrentPage();
   QWidget* BuildHead();
   QWidget* BuildShotsPage();
@@ -135,6 +147,14 @@ class InspectorPanel : public QWidget {
   QLabel* shot_empty_ = nullptr;
   QLabel* shot_note_ = nullptr;
   QVector<QWidget*> shot_tiles_;
+  QRubberBand* shot_selection_band_ = nullptr;
+  QSet<QString> selected_shot_paths_;
+  QSet<QString> shot_drag_base_selection_;
+  QString shot_press_path_;
+  QPoint shot_drag_origin_;
+  bool shot_press_active_ = false;
+  bool shot_dragging_ = false;
+  bool shot_drag_additive_ = false;
 
   QTableWidget* info_table_ = nullptr;
 
