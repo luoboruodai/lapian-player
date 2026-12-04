@@ -26,6 +26,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\common.ps1')
 $vsInstall = Import-VsEnv
 $vcvars64 = Join-Path $vsInstall 'VC\Auxiliary\Build\vcvars64.bat'
+$windowsTar = Join-Path $env:SystemRoot 'System32\tar.exe'
+if (-not (Test-Path -LiteralPath $windowsTar)) { throw "找不到 Windows tar.exe：$windowsTar" }
 
 function Download-File([string]$Url, [string]$OutFile) {
   if (Test-Path $OutFile) { return }
@@ -65,7 +67,7 @@ function Ensure-Msys2([string]$Root) {
   $tarball = Join-Path $BuildRoot 'msys2-base.tar.xz'
   Write-Host '[1/7] 下载 MSYS2 基础包（约 41MB）...'
   Download-File 'https://mirrors.tuna.tsinghua.edu.cn/msys2/distrib/msys2-x86_64-latest.tar.xz' $tarball
-  & tar.exe -xf $tarball -C (Split-Path $Root -Parent)
+  & $windowsTar -xf $tarball -C (Split-Path $Root -Parent)
   if (-not (Test-Path $bash)) { throw "MSYS2 解压失败：$bash" }
   return $bash
 }
@@ -110,7 +112,10 @@ Write-Host "[3/7] 下载 FFmpeg $FfmpegVersion 源码..."
 Download-File "https://ffmpeg.org/releases/ffmpeg-$FfmpegVersion.tar.xz" $tarball
 $sourceDir = Join-Path $BuildRoot "ffmpeg-$FfmpegVersion"
 if (-not (Test-Path (Join-Path $sourceDir 'configure'))) {
-  & tar.exe -xf $tarball -C $BuildRoot
+  & $windowsTar -xf $tarball -C $BuildRoot
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $sourceDir 'configure'))) {
+    throw 'FFmpeg 解压失败'
+  }
 }
 
 # dav1d 1.5.4 官方源码，固定归档与 SHA-256（VideoLAN / Homebrew formula）。
@@ -126,7 +131,7 @@ $actualDav1dSha256 = (Get-FileHash -LiteralPath $dav1dTarball -Algorithm SHA256)
 if ($actualDav1dSha256 -ne $dav1dSha256) { throw "dav1d 归档 SHA-256 不匹配：$dav1dTarball" }
 # 每次从已校验的归档解压，避免复用旧源码目录。
 if (Test-Path $dav1dSource) { Remove-Item -LiteralPath $dav1dSource -Recurse -Force }
-& tar.exe -xf $dav1dTarball -C $BuildRoot
+& $windowsTar -xf $dav1dTarball -C $BuildRoot
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $dav1dSource 'meson.build'))) {
   throw 'dav1d 解压失败'
 }
