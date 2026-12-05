@@ -645,11 +645,20 @@ void TestFallbackAndMigration(const QString& root) {
                               lapian::core::SerializeMarkFile(identity, {a}))),
         "写入初始 sidecar");
 
+#ifdef _WIN32
+  const std::wstring sidecar_w = sidecar.toStdWString();
+  const DWORD original_attributes = GetFileAttributesW(sidecar_w.c_str());
+  Check(original_attributes != INVALID_FILE_ATTRIBUTES, "读取 sidecar 属性");
+  Check(SetFileAttributesW(sidecar_w.c_str(),
+                           original_attributes | FILE_ATTRIBUTE_READONLY) != 0,
+        "设置 sidecar 只读（模拟源目录不可写）");
+#else
   const QFile::Permissions original_permissions = QFileInfo(directory).permissions();
   Check(QFile::setPermissions(directory, QFile::ReadOwner | QFile::ReadGroup |
                                            QFile::ReadOther | QFile::ExeOwner |
                                            QFile::ExeGroup | QFile::ExeOther),
         "设置 sidecar 只读（模拟源目录不可写）");
+#endif
 
   MarkStore store = MarkStore::Open(ToUtf8(video), 5'000'000, options);
   Check(store.marks().size() == 1, "只读 sidecar 仍可读");
@@ -671,8 +680,13 @@ void TestFallbackAndMigration(const QString& root) {
   Check(HasWarning(reopened, MarkWarningKind::kMigrationFailed),
         "重开时仍提示旧 sidecar 未删除");
 
+#ifdef _WIN32
+  Check(SetFileAttributesW(sidecar_w.c_str(), original_attributes) != 0,
+        "恢复 sidecar 可写（模拟源目录恢复）");
+#else
   Check(QFile::setPermissions(directory, original_permissions),
         "恢复 sidecar 可写（模拟源目录恢复）");
+#endif
   MarkStore migrated = MarkStore::Open(ToUtf8(video), 5'000'000, options);
   Check(migrated.marks().size() == 2, "迁回后标记数量不变");
   Check(!migrated.using_fallback(), "迁回 sidecar");
@@ -706,6 +720,18 @@ void TestAtomicFailure(const QString& root) {
   Check(!before.isEmpty(), "旧 sidecar 非空");
   Check(store.AddMark(20, 2000, "B", "", nullptr), "添加标记 B");
 
+#ifdef _WIN32
+  const std::wstring sidecar_w = sidecar.toStdWString();
+  HANDLE lock = CreateFileW(sidecar_w.c_str(), GENERIC_READ, 0, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  Check(lock != INVALID_HANDLE_VALUE, "以独占共享模式锁住 sidecar");
+  const SaveResult failed = store.Save();
+  Check(!failed.ok, "sidecar 锁定且回退不可写时保存失败");
+  Check(!failed.error.empty(), "保存失败返回错误信息");
+  if (lock != INVALID_HANDLE_VALUE) {
+    CloseHandle(lock);
+  }
+#else
   const QFile::Permissions original_permissions = QFileInfo(directory).permissions();
   Check(QFile::setPermissions(directory, QFile::ReadOwner | QFile::ReadGroup |
                                            QFile::ReadOther | QFile::ExeOwner |
@@ -716,6 +742,7 @@ void TestAtomicFailure(const QString& root) {
   Check(!failed.error.empty(), "保存失败返回错误信息");
   Check(QFile::setPermissions(directory, original_permissions),
         "恢复 sidecar 目录可写");
+#endif
   Check(ReadAll(sidecar) == before, "失败不破坏旧 sidecar");
   const QStringList leftovers =
       QDir(directory).entryList(QStringList() << QStringLiteral("*.tmp-*"),

@@ -583,7 +583,7 @@ HttpResponse WinHttpClient::Get(const HttpRequest& request,
   if (state->cancelled || cancel.IsCancelled()) {
     response.cancelled = true;
     response.error = QStringLiteral("请求已取消");
-  } else if (state->timed_out) {
+  } else if (state->timed_out || state->win32_error == ERROR_WINHTTP_TIMEOUT) {
     response.timed_out = true;
     response.error = QStringLiteral("网络超时，请重试");
   } else if (state->failed) {

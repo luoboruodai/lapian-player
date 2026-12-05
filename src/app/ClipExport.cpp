@@ -101,7 +101,7 @@ void ClipExport::Start(const ClipSelection& clip, const QString& destination) {
   if (!clip.separateAudioPath.isEmpty()) args += Input(clip.separateAudioPath, clip.seekUs);
   args << "-map" << QStringLiteral("0:%1").arg(clip.videoStream);
   const QString vfilter = QStringLiteral(
-      "settb=AVTB,trim=start_pts=%1:end_pts=%2,setpts=PTS-(%1),pad=ceil(iw/2)*2:ceil(ih/2)*2")
+      "settb=AVTB,trim=start_pts=%1:end_pts=%2,pad=ceil(iw/2)*2:ceil(ih/2)*2")
       .arg(clip.beginUs).arg(clip.endUs);
   args << "-vf" << vfilter << "-fps_mode" << "passthrough" << "-enc_time_base:v" << "1:1000000";
 #ifdef Q_OS_MACOS
@@ -109,11 +109,14 @@ void ClipExport::Start(const ClipSelection& clip, const QString& destination) {
 #else
   args << "-c:v" << "h264_mf" << "-rate_control" << "quality" << "-quality" << "85";
 #endif
+  // Shift PTS/DTS to start at 0 in the bitstream filter rather than vf_setpts, because
+  // FFmpeg 7.1's setpts clears the filter-link frame rate to 1/0, causing h264_mf to
+  // fall back to 1/enc_time_base = 1,000,000 fps and reject SetOutputType(E_FAIL).
   // MP4 normally infers the last sample duration from the nominal rate. With VFR the
   // out frame can hold until a much later next PTS. Use the measured hold for that packet.
   args << "-pix_fmt" << "yuv420p" << "-bf" << "0" << "-bsf:v"
-       << QStringLiteral("setts=pts=PTS:dts=DTS:duration='if(eq(N,%1),%2,DURATION)'")
-          .arg(clip.frames - 1).arg(clip.lastDurationUs);
+       << QStringLiteral("setts=pts=PTS-%1:dts=DTS-%1:duration='if(eq(N,%2),%3,DURATION)'")
+          .arg(clip.beginUs).arg(clip.frames - 1).arg(clip.lastDurationUs);
   if (clip.audioStream >= 0) {
     const QString afilter = QStringLiteral("atrim=start=%1:end=%2,asetpts=PTS-(%1)/TB")
         .arg(Seconds(clip.beginUs), Seconds(clip.endUs));

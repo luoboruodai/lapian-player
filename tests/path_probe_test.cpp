@@ -47,11 +47,13 @@ void TestLocalProbe() {
 
   const auto existing_started = std::chrono::steady_clock::now();
 #ifdef _WIN32
-  const std::string existing_path = "media\\V9.mp4";
+  const std::string existing_path = "tests\\fixtures\\av1-soft.mp4";
   const std::string missing_path = "build\\t7.5-pathprobe-missing.mp4";
+  const std::string existing_dir = "tests\\fixtures";
 #else
-  const std::string existing_path = "media/macos-smoke.mp4";
+  const std::string existing_path = "tests/fixtures/av1-soft.mp4";
   const std::string missing_path = "build/t7.5-pathprobe-missing.mp4";
+  const std::string existing_dir = "tests/fixtures";
 #endif
   const PathProbeResult existing = ProbePathWithTimeout(existing_path, 2000);
   const double existing_ms = ElapsedMs(existing_started);
@@ -63,7 +65,7 @@ void TestLocalProbe() {
   Check(missing.elapsed_ms < 2000.0, "本地缺失文件快速返回");
   Check(!missing.message.empty(), "缺失文件有可读提示");
 
-  const PathProbeResult directory = ProbePathWithTimeout("media", 2000);
+  const PathProbeResult directory = ProbePathWithTimeout(existing_dir, 2000);
   Check(directory.status == PathProbeStatus::kReachable, "目录本身可被属性查询");
 }
 
