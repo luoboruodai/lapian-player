@@ -13,11 +13,15 @@
 ## FFmpeg 9.0.2（LGPL-2.1-or-later）
 
 - 来源：FFmpeg 官方源码，使用 `scripts/build-ffmpeg-macos.sh` 构建最小动态库。
-- 仅启用本地文件/自定义读层所需的 mov、matroska 解封装与指定解码器；不启用 GPL、nonfree、x264 或 x265。
+- 开启本地视频解封装、解码、MP4 封装与 AAC 编码。AV1 由 dav1d 解码，H.264 由系统 VideoToolbox 编码。完整选项见构建脚本。
 - 源码：`https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz` 与 `https://git.ffmpeg.org/ffmpeg.git`。
 - 源码 SHA-256：`8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e`。
 - 构建定义：`scripts/build-ffmpeg-macos.sh`；构建输入与 `build/macos-release` 对应。
 - 许可：`licenses/LGPL-2.1.txt`、`licenses/FFmpeg-LICENSE.md`。
+
+## dav1d（BSD-2-Clause）
+
+- 来源为 VideoLAN dav1d，由 Homebrew 提供动态库。源码见 https://code.videolan.org/videolan/dav1d ，随包许可位于 `licenses/homebrew/dav1d-COPYING`。
 
 ## SoundTouch 2.4.1（LGPL-2.1）
 

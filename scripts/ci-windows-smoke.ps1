@@ -72,7 +72,14 @@ if (@(Get-ChildItem -LiteralPath (Join-Path $fixtures 'snapshots') -Filter '*.pn
 # ffmpeg subprocess from the installed payload, not the build directory.
 foreach ($name in @('lapian_report_ai_test.exe', 'lapian_report_pdf_test.exe',
                     'lapian_clip_export_test.exe', 'lapian_video_decoder_test.exe')) {
-  Copy-Item -LiteralPath (Join-Path $repo "build\release\bin\$name") -Destination $installed
+  $candidates = @(
+    (Join-Path $repo "build\release\bin\$name"),
+    (Join-Path $repo "build\release\tests\Release\$name"),
+    (Join-Path $repo "build\release\tests\$name")
+  )
+  $found = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if (-not $found) { throw "Missing built test executable: $name" }
+  Copy-Item -LiteralPath $found -Destination $installed
 }
 Write-Host 'Exercise installed report UI, PDF, AV1 decoder and clip exporter'
 Run-Checked (Join-Path $installed 'lapian_report_ai_test.exe') @() 120 | Out-Null

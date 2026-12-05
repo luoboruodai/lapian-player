@@ -36,6 +36,12 @@ endif()
 
 set(LAPIAN_FFMPEG_LIBRARIES "")
 foreach(_lib IN ITEMS avformat avcodec avutil swscale swresample)
+  if(DEFINED LAPIAN_FFMPEG_${_lib}_LIBRARY AND LAPIAN_FFMPEG_${_lib}_LIBRARY)
+    string(FIND "${LAPIAN_FFMPEG_${_lib}_LIBRARY}" "${FFMPEG_ROOT}/" _lapian_ff_match)
+    if(NOT _lapian_ff_match EQUAL 0)
+      unset(LAPIAN_FFMPEG_${_lib}_LIBRARY CACHE)
+    endif()
+  endif()
   find_library(LAPIAN_FFMPEG_${_lib}_LIBRARY NAMES ${_lib}
     HINTS "${FFMPEG_ROOT}/lib" "${FFMPEG_ROOT}/bin" NO_DEFAULT_PATH)
   if(NOT LAPIAN_FFMPEG_${_lib}_LIBRARY)

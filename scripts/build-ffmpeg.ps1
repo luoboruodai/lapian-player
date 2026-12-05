@@ -29,18 +29,37 @@ $vcvars64 = Join-Path $vsInstall 'VC\Auxiliary\Build\vcvars64.bat'
 $windowsTar = Join-Path $env:SystemRoot 'System32\tar.exe'
 if (-not (Test-Path -LiteralPath $windowsTar)) { throw "找不到 Windows tar.exe：$windowsTar" }
 
-function Download-File([string]$Url, [string]$OutFile) {
-  if (Test-Path $OutFile) { return }
+function Download-File([string]$Url, [string]$OutFile, [string[]]$FallbackUrls = @()) {
+  if (Test-Path -LiteralPath $OutFile) { return }
   $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
   if (-not (Test-Path -LiteralPath $curl)) { throw "找不到 Windows curl.exe：$curl" }
-  $partial = "$OutFile.download"
-  if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
-  & $curl --fail --location --silent --show-error --connect-timeout 20 --max-time 300 --speed-limit 1024 --speed-time 60 --retry 2 --retry-delay 5 --retry-all-errors --output $partial $Url
-  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $partial)) {
+  $urls = @($Url) + $FallbackUrls
+  $lastCode = 0
+  foreach ($candidate in $urls) {
+    $partial = "$OutFile.download"
     if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
-    throw "下载失败：$Url（curl 退出码 $LASTEXITCODE）"
+    Write-Host "  downloading $candidate ..."
+    & $curl --fail --location --silent --show-error --connect-timeout 20 --max-time 180 --speed-limit 4096 --speed-time 30 --retry 1 --retry-delay 5 --output $partial $candidate
+    $lastCode = $LASTEXITCODE
+    if ($lastCode -eq 0 -and (Test-Path -LiteralPath $partial) -and (Get-Item -LiteralPath $partial).Length -gt 0) {
+      Move-Item -LiteralPath $partial -Destination $OutFile -Force
+      $mb = [math]::Round((Get-Item -LiteralPath $OutFile).Length / 1MB, 2)
+      Write-Host "  downloaded $OutFile ($mb MB)"
+      return
+    }
+    if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
+    Write-Host "  download failed (exit $lastCode): $candidate"
   }
-  Move-Item -LiteralPath $partial -Destination $OutFile -Force
+  throw "下载失败：$Url（最后退出码 $lastCode）"
+}
+
+function Extract-TarArchive([string]$ArchivePath, [string]$DestDir) {
+  Write-Host "  extracting $ArchivePath -> $DestDir ..."
+  & py -3 -c "import sys, tarfile; tf = tarfile.open(sys.argv[1], 'r:*'); tf.extractall(sys.argv[2]); tf.close()" $ArchivePath $DestDir
+  if ($LASTEXITCODE -ne 0) {
+    throw "解压失败：$ArchivePath（python tarfile 退出码 $LASTEXITCODE）"
+  }
+  Write-Host "  extracted $ArchivePath"
 }
 
 function ConvertTo-MsysPath([string]$Path) {
@@ -116,12 +135,17 @@ Ensure-Msys2Tools $bash
 Disable-MsysLink $Msys2Root
 
 $tarball = Join-Path $BuildRoot "ffmpeg-$FfmpegVersion.tar.xz"
+$ffmpegSha256 = '733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1'
 Write-Host "[3/7] 下载 FFmpeg $FfmpegVersion 源码..."
 Download-File "https://ffmpeg.org/releases/ffmpeg-$FfmpegVersion.tar.xz" $tarball
+if ($FfmpegVersion -eq '7.1.1') {
+  $actualFfmpegSha256 = (Get-FileHash -LiteralPath $tarball -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($actualFfmpegSha256 -ne $ffmpegSha256) { throw "FFmpeg 归档 SHA-256 不匹配：$tarball ($actualFfmpegSha256)" }
+}
 $sourceDir = Join-Path $BuildRoot "ffmpeg-$FfmpegVersion"
 if (-not (Test-Path (Join-Path $sourceDir 'configure'))) {
-  & $windowsTar -xf $tarball -C $BuildRoot
-  if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $sourceDir 'configure'))) {
+  Extract-TarArchive $tarball $BuildRoot
+  if (-not (Test-Path (Join-Path $sourceDir 'configure'))) {
     throw 'FFmpeg 解压失败'
   }
 }
@@ -139,8 +163,8 @@ $actualDav1dSha256 = (Get-FileHash -LiteralPath $dav1dTarball -Algorithm SHA256)
 if ($actualDav1dSha256 -ne $dav1dSha256) { throw "dav1d 归档 SHA-256 不匹配：$dav1dTarball" }
 # 每次从已校验的归档解压，避免复用旧源码目录。
 if (Test-Path $dav1dSource) { Remove-Item -LiteralPath $dav1dSource -Recurse -Force }
-& $windowsTar -xf $dav1dTarball -C $BuildRoot
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $dav1dSource 'meson.build'))) {
+Extract-TarArchive $dav1dTarball $BuildRoot
+if (-not (Test-Path (Join-Path $dav1dSource 'meson.build'))) {
   throw 'dav1d 解压失败'
 }
 foreach ($dir in @($dav1dBuild, $dav1dInstall)) {

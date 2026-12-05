@@ -323,6 +323,18 @@ int main(int argc, char** argv) {
     std::string why;
     Check(probe.ok && movie->index.BuildFromFile(movie->path.toStdString(),movie->info.video.stream_index,&why) &&
           movie->index.size()==8, "真实八帧素材与播放索引一致");
+    const QString proxyPath = temp.filePath("review.mp4");
+    QProcess proxy;
+    bool proxyOk = PrepareProxyCommand(*movie, kimi, proxyPath, &proxy, &error);
+    if (proxyOk) {
+      proxy.start();
+      proxyOk = proxy.waitForFinished(30000) && proxy.exitStatus() == QProcess::NormalExit &&
+                proxy.exitCode() == 0;
+      if (!proxyOk) qWarning() << proxy.readAllStandardError();
+    }
+    lapian::media::FrameIndex proxyIndex;
+    Check(proxyOk && proxyIndex.BuildFromFile(proxyPath.toStdString(), 0, &why) &&
+          proxyIndex.size() == movie->index.size(), "随包编码器离线生成完整视频小样");
     ReportData full;
     full.source = movie;
     full.analysis = data.analysis;

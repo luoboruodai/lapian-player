@@ -404,6 +404,8 @@ target_link_libraries(lapian_report_ai_test PRIVATE Qt6::Widgets Qt6::Network la
 if(APPLE)
   target_link_libraries(lapian_report_ai_test PRIVATE "-framework Security" "-framework CoreFoundation")
 endif()
+lapian_copy_clip_encoder(lapian_report_ai_test)
+lapian_copy_ffmpeg_dlls(lapian_report_ai_test)
 add_test(NAME lapian_report_ai_test COMMAND lapian_report_ai_test)
 
 

@@ -25,11 +25,16 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+# Ensure the app binary links against the minimal LGPL FFmpeg build rather than a cached Homebrew FFmpeg.
+if otool -L "$BUILD_DIR/bin/lapian.app/Contents/MacOS/lapian" | grep -E '/opt/homebrew/.*/libav|/usr/local/.*/libav' >/dev/null; then
+  echo "检测到主程序链接了 Homebrew FFmpeg，而不是最小 LGPL FFmpeg：$BUILD_DIR" >&2
+  exit 1
+fi
 rm -rf "$WORK"
 mkdir -p "$WORK" "$CANDIDATE" "$OUT"
 cp -R "$BUILD_DIR/bin/lapian.app" "$APP"
 test -x "$APP/Contents/MacOS/lapian-clip-ffmpeg"
-"$MACDEPLOYQT" "$APP" -executable="$APP/Contents/MacOS/lapian-clip-ffmpeg" -always-overwrite -verbose=1 -libpath="$(brew --prefix)/lib"
+"$MACDEPLOYQT" "$APP" -executable="$APP/Contents/MacOS/lapian-clip-ffmpeg" -always-overwrite -verbose=1 -libpath="$FFMPEG_ROOT/lib" -libpath="$(brew --prefix)/lib"
 rm -rf "$APP/Contents/Frameworks/QtQml.framework" \
   "$APP/Contents/Frameworks/QtQmlMeta.framework" \
   "$APP/Contents/Frameworks/QtQmlModels.framework" \
@@ -121,9 +126,10 @@ hdiutil imageinfo "$CANDIDATE/${DMG_NAME}.dmg" >/dev/null
 
 (
   cd "$WORK/dmg-root"
-  COPYFILE_DISABLE=1 zip -q -r -X "$CANDIDATE/${DMG_NAME}.zip" Lapian.app
+  COPYFILE_DISABLE=1 zip -q -y -r -X "$CANDIDATE/${DMG_NAME}.zip" Lapian.app
 )
-unzip -t "$CANDIDATE/${DMG_NAME}.zip" >/dev/null
+ditto -x -k "$CANDIDATE/${DMG_NAME}.zip" "$WORK/zip-check"
+codesign --verify --deep --strict "$WORK/zip-check/Lapian.app"
 python3 - "$CANDIDATE/${DMG_NAME}.zip" <<'PY'
 from pathlib import Path
 from zipfile import ZipFile
