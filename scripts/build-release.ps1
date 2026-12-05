@@ -71,10 +71,10 @@ Copy-Item -LiteralPath (Join-Path $BuildDir 'bin\lapian_env_check.exe') -Destina
 Write-Host '=== 5/7 部署 Qt（windeployqt） ==='
 $windeployqt = Join-Path $QtRoot 'bin\windeployqt.exe'
 if (-not (Test-Path $windeployqt)) { throw "找不到 windeployqt.exe：$windeployqt" }
-Invoke-Tool -Exe $windeployqt -Arguments @('--release', '--no-translations', '--compiler-runtime', '--dir', $DistDir, (Join-Path $DistDir 'lapian.exe')) -Description 'windeployqt'
+Invoke-Tool -Exe $windeployqt -Arguments @('--release', '--no-translations', '--no-compiler-runtime', '--dir', $DistDir, (Join-Path $DistDir 'lapian.exe')) -Description 'windeployqt'
 
-# 保留报告模型接口所需的 Qt Network 和 TLS 插件。
-foreach ($name in @('D3dcompiler_47.dll')) {
+# 保留报告模型接口所需的 Qt Network 和 TLS 插件；移除不需要的着色器编译器与外部安装器。
+foreach ($name in @('D3dcompiler_47.dll', 'dxcompiler.dll', 'dxil.dll', 'vc_redist.x64.exe')) {
   $path = Join-Path $DistDir $name
   if (Test-Path $path) { Remove-Item -LiteralPath $path -Force }
 }
