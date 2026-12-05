@@ -73,6 +73,7 @@ if (@(Get-ChildItem -LiteralPath (Join-Path $fixtures 'snapshots') -Filter '*.pn
 foreach ($name in @('lapian_report_ai_test.exe', 'lapian_report_pdf_test.exe',
                     'lapian_clip_export_test.exe', 'lapian_video_decoder_test.exe')) {
   $candidates = @(
+    (Join-Path $repo "build\release\Release\$name"),
     (Join-Path $repo "build\release\bin\$name"),
     (Join-Path $repo "build\release\tests\Release\$name"),
     (Join-Path $repo "build\release\tests\$name")
