@@ -234,6 +234,7 @@ $msysInstall = ConvertTo-MsysPath $installDir
 $configureOptions = @(
   '--toolchain=msvc', '--arch=x86_64', '--target-os=win64',
   "--prefix=$msysInstall",
+  '--extra-cflags=-MD',
   '--disable-everything', '--disable-autodetect', '--disable-programs', '--disable-doc',
   '--disable-network', '--disable-avdevice', '--disable-gpl', '--disable-version3', '--disable-nonfree',
   '--enable-ffmpeg', '--enable-avfilter', '--enable-mediafoundation',
