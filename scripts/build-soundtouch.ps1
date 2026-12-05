@@ -59,7 +59,7 @@ if ($Clean -and (Test-Path $build)) {
 
 $cmake = Find-CMake
 Write-Host '=== SoundTouch configure (shared) ==='
-& $cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 -DBUILD_SHARED_LIBS=ON
+& $cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_SHARED_LIBS=ON
 if ($LASTEXITCODE -ne 0) { throw "SoundTouch configure failed (exit $LASTEXITCODE)" }
 
 Write-Host '=== SoundTouch build (Release) ==='

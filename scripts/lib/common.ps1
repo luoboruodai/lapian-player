@@ -72,6 +72,9 @@ function Import-VsEnv {
     if (-not (Test-Path $vswhere)) { throw "找不到 vswhere.exe：$vswhere" }
     $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if (-not $install) { throw 'vswhere 没找到带 C++ 工具的 Visual Studio。' }
+    if ($env:VCToolsInstallDir -and (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+      return $install
+    }
     $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
     if (-not (Test-Path $vcvars)) { throw "找不到 vcvars64.bat：$vcvars" }
     $lines = & cmd.exe /c "`"$vcvars`" >nul 2>&1 && set"

@@ -69,22 +69,27 @@ function ConvertTo-MsysPath([string]$Path) {
 }
 
 function Invoke-MsysBuildStep([string]$Command, [string]$LogPath, [string]$What) {
+  $vcvarsCall = if ($env:VCToolsInstallDir) { '' } else { "call `"$vcvars64`" >nul || exit /b 1" }
   $bat = @"
 @echo off
 set VSLANG=1033
-call "$vcvars64" >nul || exit /b 1
-set PATH=$Msys2Root\usr\bin;%PATH%
-$Msys2Root\usr\bin\bash.exe -c "$Command"
+$vcvarsCall
+set "PATH=$Msys2Root\usr\bin;%PATH%"
+"$Msys2Root\usr\bin\bash.exe" -c "$Command"
 set STEP_EXIT=%errorlevel%
 echo STEP_EXIT=%STEP_EXIT%
 exit /b %STEP_EXIT%
 "@
   $batPath = Join-Path $BuildRoot ("step-" + ($What -replace '[^A-Za-z0-9]', '-') + ".cmd")
   Set-Content -LiteralPath $batPath -Value $bat -Encoding ASCII
+  $previousEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
   & cmd.exe /c $batPath *> $LogPath
-  if ($LASTEXITCODE -ne 0) {
-    $tail = Get-Content -LiteralPath $LogPath -Tail 25 | Out-String
-    throw "$What 失败（退出码 $LASTEXITCODE）`n$tail"
+  $exitCode = $LASTEXITCODE
+  $ErrorActionPreference = $previousEap
+  if ($exitCode -ne 0) {
+    $tail = Get-Content -LiteralPath $LogPath -Tail 40 | Out-String
+    throw "$What 失败（退出码 $exitCode）`n$tail"
   }
 }
 
@@ -173,12 +178,13 @@ foreach ($dir in @($dav1dBuild, $dav1dInstall)) {
 $ninjaDir = Split-Path $nativeNinja.Source -Parent
 $dav1dBatch = Join-Path $BuildRoot 'step-dav1d-msvc.cmd'
 $dav1dLog = Join-Path $BuildRoot 'dav1d-msvc.log'
+$dav1dVcvars = if ($env:VCToolsInstallDir) { '' } else { "call `"$vcvars64`" >nul || exit /b 1" }
 $dav1dCommands = @"
 @echo off
 setlocal
 set VSLANG=1033
-call "$vcvars64" >nul || exit /b 1
-set PATH=$ninjaDir;$Msys2Root\usr\bin;%PATH%
+$dav1dVcvars
+set "PATH=$ninjaDir;$Msys2Root\usr\bin;%PATH%"
 set CC=cl
 set CXX=cl
 "$($nativeMeson.Source)" setup "$dav1dBuild" "$dav1dSource" --backend=ninja --buildtype=release --default-library=static --prefix="$dav1dInstall" --libdir=lib -Db_vscrt=md -Denable_tools=false -Denable_tests=false -Denable_examples=false
@@ -189,10 +195,14 @@ if errorlevel 1 exit /b 1
 if errorlevel 1 exit /b 1
 "@
 Set-Content -LiteralPath $dav1dBatch -Value $dav1dCommands -Encoding ASCII
+$previousEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 & cmd.exe /c $dav1dBatch *> $dav1dLog
-if ($LASTEXITCODE -ne 0) {
-  $tail = Get-Content -LiteralPath $dav1dLog -Tail 25 | Out-String
-  throw "dav1d MSVC 构建失败（退出码 $LASTEXITCODE）`n$tail"
+$dav1dExit = $LASTEXITCODE
+$ErrorActionPreference = $previousEap
+if ($dav1dExit -ne 0) {
+  $tail = Get-Content -LiteralPath $dav1dLog -Tail 40 | Out-String
+  throw "dav1d MSVC 构建失败（退出码 $dav1dExit）`n$tail"
 }
 $dav1dLib = Join-Path $dav1dInstall 'lib\dav1d.lib'
 $dav1dPc = Join-Path $dav1dInstall 'lib\pkgconfig\dav1d.pc'
