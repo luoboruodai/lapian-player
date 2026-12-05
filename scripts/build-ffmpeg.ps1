@@ -31,8 +31,16 @@ if (-not (Test-Path -LiteralPath $windowsTar)) { throw "找不到 Windows tar.ex
 
 function Download-File([string]$Url, [string]$OutFile) {
   if (Test-Path $OutFile) { return }
-  & py -3 -c "import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])" $Url $OutFile
-  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $OutFile)) { throw "下载失败：$Url" }
+  $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+  if (-not (Test-Path -LiteralPath $curl)) { throw "找不到 Windows curl.exe：$curl" }
+  $partial = "$OutFile.download"
+  if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
+  & $curl --fail --location --silent --show-error --connect-timeout 20 --max-time 300 --speed-limit 1024 --speed-time 60 --retry 2 --retry-delay 5 --retry-all-errors --output $partial $Url
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $partial)) {
+    if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
+    throw "下载失败：$Url（curl 退出码 $LASTEXITCODE）"
+  }
+  Move-Item -LiteralPath $partial -Destination $OutFile -Force
 }
 
 function ConvertTo-MsysPath([string]$Path) {
