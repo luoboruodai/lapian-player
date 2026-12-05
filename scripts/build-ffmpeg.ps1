@@ -205,10 +205,15 @@ if ($dav1dExit -ne 0) {
   throw "dav1d MSVC 构建失败（退出码 $dav1dExit）`n$tail"
 }
 $dav1dLib = Join-Path $dav1dInstall 'lib\dav1d.lib'
+$dav1dLibAlt = Join-Path $dav1dInstall 'lib\libdav1d.a'
+if (-not (Test-Path -LiteralPath $dav1dLib) -and (Test-Path -LiteralPath $dav1dLibAlt)) {
+  Copy-Item -LiteralPath $dav1dLibAlt -Destination $dav1dLib -Force
+}
 $dav1dPc = Join-Path $dav1dInstall 'lib\pkgconfig\dav1d.pc'
 $dav1dHeader = Join-Path $dav1dInstall 'include\dav1d\dav1d.h'
-if (-not (Test-Path $dav1dLib) -or -not (Test-Path $dav1dPc) -or -not (Test-Path $dav1dHeader)) {
-  throw "dav1d 安装缺少静态库或 pkg-config 文件：$dav1dInstall"
+if (-not (Test-Path -LiteralPath $dav1dLib) -or -not (Test-Path -LiteralPath $dav1dPc) -or -not (Test-Path -LiteralPath $dav1dHeader)) {
+  $foundFiles = @(Get-ChildItem -LiteralPath $dav1dInstall -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) -join "`n"
+  throw "dav1d 安装缺少静态库或 pkg-config 文件：$dav1dInstall`n实际文件：`n$foundFiles"
 }
 $msysDav1dInstall = ConvertTo-MsysPath $dav1dInstall
 $pcText = Get-Content -LiteralPath $dav1dPc -Raw
