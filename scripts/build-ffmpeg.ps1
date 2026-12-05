@@ -216,12 +216,14 @@ if (-not (Test-Path -LiteralPath $dav1dLib) -or -not (Test-Path -LiteralPath $da
   throw "dav1d 安装缺少静态库或 pkg-config 文件：$dav1dInstall`n实际文件：`n$foundFiles"
 }
 $msysDav1dInstall = ConvertTo-MsysPath $dav1dInstall
+$winDav1dInstall = $dav1dInstall -replace '\\', '/'
 $pcText = Get-Content -LiteralPath $dav1dPc -Raw
 if ($pcText -notmatch '(?m)^prefix=') { throw "dav1d.pc 缺少 prefix：$dav1dPc" }
-$pcText = $pcText -replace '(?m)^prefix=.*$', "prefix=$msysDav1dInstall"
+$pcText = $pcText -replace '(?m)^prefix=.*$', "prefix=$winDav1dInstall"
 $pcText = $pcText -replace '(?m)^libdir=.*$', 'libdir=${prefix}/lib'
 $pcText = $pcText -replace '(?m)^includedir=.*$', 'includedir=${prefix}/include'
 Set-Content -LiteralPath $dav1dPc -Value $pcText -Encoding ASCII
+Write-Host "  dav1d.pc:`n$pcText"
 
 $installDir = Join-Path $BuildRoot 'install'
 if (Test-Path $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
@@ -251,7 +253,16 @@ $configureOptions = @(
 Write-Host '[5/7] configure ...'
 $configureLog = Join-Path $BuildRoot 'configure.log'
 $dav1dPcDir = "$msysDav1dInstall/lib/pkgconfig"
-Invoke-MsysBuildStep -Command "cd '$msysSource' && export PKG_CONFIG_PATH='$dav1dPcDir' PKG_CONFIG_LIBDIR='$dav1dPcDir' && pkg-config --modversion dav1d && pkg-config --cflags --libs --static dav1d && ./configure $configureOptions" -LogPath $configureLog -What 'configure'
+try {
+  Invoke-MsysBuildStep -Command "cd '$msysSource' && export PKG_CONFIG_PATH='$dav1dPcDir' PKG_CONFIG_LIBDIR='$dav1dPcDir' && pkg-config --modversion dav1d && pkg-config --cflags --libs --static dav1d && ./configure $configureOptions" -LogPath $configureLog -What 'configure'
+} catch {
+  $ffConfigLog = Join-Path $sourceDir 'ffbuild\config.log'
+  if (Test-Path -LiteralPath $ffConfigLog) {
+    Write-Host '=== ffbuild/config.log (tail 50) ==='
+    Get-Content -LiteralPath $ffConfigLog -Tail 50 | ForEach-Object { Write-Host $_ }
+  }
+  throw
+}
 
 $configureText = Get-Content -LiteralPath $configureLog -Raw
 if ($configureText -notmatch 'h264_d3d11va') { throw 'configure 没有启用 h264_d3d11va，检查 D3D11VA 依赖' }
