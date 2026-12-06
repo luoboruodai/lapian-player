@@ -44,17 +44,32 @@ QImage ReportFrameImage(const AVFrame* raw, int rotation, QSize bounds) {
 }
 
 namespace {
-constexpr int kColumns = 4, kRows = 4, kCells = kColumns * kRows;
 constexpr int kImagesPerBatch = 8;
+
+struct DensitySpec {
+  int columns = 4;
+  int rows = 4;
+  int cell_max_side = 320;
+  int jpeg_quality = 87;
+  int ref_max_side = 1280;
+  const char* row_label = "四";
+};
+
+DensitySpec SpecFor(FrameBatchDensity density) {
+  if (density == FrameBatchDensity::Compact) {
+    return {6, 6, 200, 74, 960, "六"};
+  }
+  return {4, 4, 320, 87, 1280, "四"};
+}
 
 void AddText(QJsonArray& parts, const QString& text) {
   parts.append(QJsonObject{{"type","text"},{"text",text}});
 }
 
-bool AddPicture(FrameBatch& batch, const QImage& image, const QString& caption) {
+bool AddPicture(FrameBatch& batch, const QImage& image, const QString& caption, int quality) {
   QByteArray jpeg;
   QBuffer buffer(&jpeg);
-  if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "JPEG", 87)) {
+  if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "JPEG", quality)) {
     batch.error = QStringLiteral("画面编码失败。");
     return false;
   }
@@ -67,6 +82,8 @@ bool AddPicture(FrameBatch& batch, const QImage& image, const QString& caption) 
 
 FrameBatch ReportFrameBatches::Next(const std::atomic<bool>& cancelled) {
   FrameBatch batch;
+  const DensitySpec spec = SpecFor(density_);
+  const int cells = spec.columns * spec.rows;
   const auto& src = *data_.source;
   const qint64 total = static_cast<qint64>(src.index.size());
   const auto fps = src.info.video.frame_rate;
@@ -80,7 +97,7 @@ FrameBatch ReportFrameBatches::Next(const std::atomic<bool>& cancelled) {
     const qint64 begin = frame_;
     for (int sheet = 0; sheet < kImagesPerBatch && frame_ < total; ++sheet) {
       const auto first = frame_;
-      const int count = static_cast<int>(std::min<qint64>(kCells, total - frame_));
+      const int count = static_cast<int>(std::min<qint64>(cells, total - frame_));
       QImage plate;
       QPainter painter;
       QSize cell;
@@ -91,24 +108,27 @@ FrameBatch ReportFrameBatches::Next(const std::atomic<bool>& cancelled) {
           batch.error = QStringLiteral("影片在帧 %1 读取失败：%2").arg(frame_).arg(QString::fromStdString(why));
           return batch;
         }
-        const auto img = ReportFrameImage(decoded.av_frame, src.info.rotation.counterclockwise_degrees, {320,320});
+        const auto img = ReportFrameImage(decoded.av_frame, src.info.rotation.counterclockwise_degrees,
+                                          {spec.cell_max_side, spec.cell_max_side});
         if (img.isNull()) { batch.error = QStringLiteral("无法转换帧 %1。").arg(frame_); return batch; }
         if (slot == 0) {
           cell = img.size();
-          plate = QImage(cell.width()*std::min(count,kColumns), cell.height()*((count+kColumns-1)/kColumns), QImage::Format_RGB32);
+          plate = QImage(cell.width() * std::min(count, spec.columns),
+                         cell.height() * ((count + spec.columns - 1) / spec.columns), QImage::Format_RGB32);
           plate.fill(Qt::black);
           painter.begin(&plate);
         }
         const QSize fit = img.size().scaled(cell,Qt::KeepAspectRatio);
-        const QPoint pos(slot % kColumns * cell.width() + (cell.width()-fit.width())/2,
-                         slot / kColumns * cell.height() + (cell.height()-fit.height())/2);
+        const QPoint pos(slot % spec.columns * cell.width() + (cell.width()-fit.width())/2,
+                         slot / spec.columns * cell.height() + (cell.height()-fit.height())/2);
         painter.drawImage(QRect(pos, fit), img);
         ++frame_;
       }
       painter.end();
-      const QString caption = QStringLiteral("连续帧 %1 至 %2，%3 至 %4。共 %5 格，每行四格，从左到右、从上到下。")
-                                  .arg(first).arg(frame_-1).arg(time(first),time(frame_-1)).arg(count);
-      if (!AddPicture(batch, plate, caption)) return batch;
+      const QString caption = QStringLiteral("连续帧 %1 至 %2，%3 至 %4。共 %5 格，每行%6格，从左到右、从上到下。")
+                                  .arg(first).arg(frame_-1).arg(time(first),time(frame_-1)).arg(count)
+                                  .arg(QString::fromUtf8(spec.row_label));
+      if (!AddPicture(batch, plate, caption, spec.jpeg_quality)) return batch;
     }
     if (frame_ == total) {
       media::DecodedFrameInfo extra;
@@ -131,11 +151,11 @@ FrameBatch ReportFrameBatches::Next(const std::atomic<bool>& cancelled) {
     while (image_ < rec.images.size() && batch.images < kImagesPerBatch) {
       QImageReader reader(rec.images[image_]);
       reader.setAutoTransform(true);
-      if (reader.size().width() > 1280 || reader.size().height() > 1280)
-        reader.setScaledSize(reader.size().scaled(1280,1280,Qt::KeepAspectRatio));
+      if (reader.size().width() > spec.ref_max_side || reader.size().height() > spec.ref_max_side)
+        reader.setScaledSize(reader.size().scaled(spec.ref_max_side, spec.ref_max_side, Qt::KeepAspectRatio));
       const QImage img = reader.read();
       if (img.isNull()) { batch.error = QStringLiteral("无法读取帧 %1 的第 %2 张参考图。").arg(rec.frame).arg(image_+1); return batch; }
-      if (!AddPicture(batch, img, caption)) return batch;
+      if (!AddPicture(batch, img, caption, spec.jpeg_quality)) return batch;
       ++image_;
       ++batch.images;
     }

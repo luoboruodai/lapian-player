@@ -46,7 +46,7 @@ void Check(bool pass, const char* text) {
 class LocalService {
  public:
   QTcpServer server;
-  QByteArray last_body, last_path, last_auth;
+  QByteArray last_body, last_path, last_auth, last_encoding, last_wire_body;
   QList<QByteArray> submitted_bodies;
   QList<QByteArray> completion_replies;
   QByteArray model_reply = R"({"data":[{"id":"vision-model"},{"id":"second-model","displayName":"第二视觉模型"},{"id":"vision-model"},{"id":"no-images","input_modalities":["text"]}]})";
@@ -56,7 +56,25 @@ class LocalService {
   QByteArray response = R"({"choices":[{"message":{"content":"蓝色标题先于正文出现，00:00:00:12处的版式保持左对齐。"},"finish_reason":"stop"}]})";
   int status = 200;
   int requests = 0;
+  int gzip_requests = 0;
+  int reject_gzip_status = 0;
   bool stall = false;
+  static QByteArray GunzipViaProcess(const QByteArray& gz) {
+    QProcess proc;
+#ifdef Q_OS_WIN
+    proc.start(QStringLiteral("powershell"),
+               {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"), QStringLiteral("-Command"),
+                QStringLiteral("[Console]::OpenStandardInput() | ForEach-Object { $g = New-Object System.IO.Compression.GZipStream($_, [System.IO.Compression.CompressionMode]::Decompress); $g.CopyTo([Console]::OpenStandardOutput()); $g.Dispose() }")});
+#else
+    proc.start(QStringLiteral("gzip"), {QStringLiteral("-dc")});
+#endif
+    if (!proc.waitForStarted(5000)) return {};
+    proc.write(gz);
+    proc.closeWriteChannel();
+    if (!proc.waitForFinished(5000) || proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0)
+      return {};
+    return proc.readAllStandardOutput();
+  }
   LocalService() {
     server.listen(QHostAddress::LocalHost);
     QObject::connect(&server, &QTcpServer::newConnection, &server, [this]() {
@@ -75,15 +93,33 @@ class LocalService {
         if (bytes->size() < head_end + 4 + length) return;
         *handled = true;
         ++requests;
-        last_body = bytes->mid(head_end + 4, length);
+        last_wire_body = bytes->mid(head_end + 4, length);
         last_path = bytes->first(bytes->indexOf("\r\n")).split(' ').value(1);
         last_auth.clear();
         last_google_key.clear();
-        for (const auto& line : bytes->left(head_end).split('\n'))
-          if (line.toLower().startsWith("authorization:")) last_auth = line.mid(14).trimmed();
-        for (const auto& line : bytes->left(head_end).split('\n'))
-          if (line.toLower().startsWith("x-goog-api-key:")) last_google_key = line.mid(15).trimmed();
+        last_encoding.clear();
+        for (const auto& line : bytes->left(head_end).split('\n')) {
+          const auto lower = line.toLower();
+          if (lower.startsWith("authorization:")) last_auth = line.mid(14).trimmed();
+          else if (lower.startsWith("x-goog-api-key:")) last_google_key = line.mid(15).trimmed();
+          else if (lower.startsWith("content-encoding:")) last_encoding = line.mid(17).trimmed().toLower();
+        }
         const bool listing = bytes->startsWith("GET ");
+        if (!listing && last_encoding == "gzip") {
+          ++gzip_requests;
+          if (reject_gzip_status > 0) {
+            const QByteArray errBody = R"({"error":{"message":"unsupported content-encoding"}})";
+            QByteArray message = "HTTP/1.1 " + QByteArray::number(reject_gzip_status) +
+                                 " result\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 QByteArray::number(errBody.size()) + "\r\nConnection: close\r\n\r\n" + errBody;
+            socket->write(message);
+            socket->disconnectFromHost();
+            return;
+          }
+          last_body = GunzipViaProcess(last_wire_body);
+        } else {
+          last_body = last_wire_body;
+        }
         if (!listing) submitted_bodies.append(last_body);
         const bool next = last_path.contains("pageToken=") || last_path.contains("page_no=2");
         const auto body = listing ? (next ? next_page : model_reply) :
@@ -349,22 +385,55 @@ int main(int argc, char** argv) {
     const QImage plate = QImage::fromData(QByteArray::fromBase64(plateUrl.section(',',1).toLatin1()));
     Check(sheet.error.isEmpty() && sheet.frames==8 && sheet.range.contains("0 至 7") && !plate.isNull() &&
           plate.pixelColor(0,0)!=plate.pixelColor(0,plate.height()/2), "尾批含全部八个格子并保持前后镜头顺序");
-    for (int n : {8,8,1}) {
+    {
+      ReportFrameBatches compactReader(full, FrameBatchDensity::Compact);
+      const auto compactSheet = compactReader.Next(running);
+      const auto compactCaption = compactSheet.parts.first().toObject()["text"].toString();
+      const auto compactUrl = compactSheet.parts.last().toObject()["image_url"].toObject()["url"].toString();
+      const QImage compactPlate = QImage::fromData(QByteArray::fromBase64(compactUrl.section(',', 1).toLatin1()));
+      // For an 8-frame 160x90 clip: 6 columns -> 6x2 grid (960x180), vs 4 columns -> 4x2 grid (640x180).
+      // Also verify the reference image batch uses the tighter 960px/Q74 compact budget.
+      const auto compactRefs = compactReader.Next(running);
+      const auto stdRefBatch = reader.Next(running);
+      const auto compactRefUrl = compactRefs.parts.last().toObject()["image_url"].toObject()["url"].toString();
+      const auto stdRefUrl = stdRefBatch.parts.last().toObject()["image_url"].toObject()["url"].toString();
+      const QImage compactRefImg = QImage::fromData(QByteArray::fromBase64(compactRefUrl.section(',', 1).toLatin1()));
+      Check(compactSheet.error.isEmpty() && compactSheet.frames == 8 && !compactPlate.isNull() &&
+            compactCaption.contains(QStringLiteral("每行六格")) &&
+            compactPlate.width() == 6 * 160 && compactPlate.height() == 2 * 90 &&
+            compactRefs.images == 8 && compactRefImg.width() == 960 &&
+            compactRefUrl.size() < stdRefUrl.size(),
+            "高密度紧凑逐帧使用6列拼图并将参考图限制到960px以显著降低传输体积");
+    }
+    for (int n : {8,1}) {
       const auto refs = reader.Next(running);
       Check(refs.images==n && refs.error.isEmpty(), "超过16张参考图也逐张入批，同帧多图均保留");
     }
     Check(reader.Next(running).parts.isEmpty(), "最后一个参考批次后才进入汇总");
+    // Verify HTTP request body gzip compression and automatic fallback when a server rejects gzip (415).
+    {
+      const QByteArray sampleJson = QByteArray(R"({"model":"vision","messages":[{"role":"user","content":")") +
+                                    QByteArray(8000, 'A') + R"("}]})";
+      const QByteArray gz = GzipCompressHttpBody(sampleJson);
+      Check(!gz.isEmpty() && gz.size() < sampleJson.size() / 4 &&
+            LocalService::GunzipViaProcess(gz) == sampleJson,
+            "HTTP请求体gzip编码符合RFC1952且可无损还原");
+      Check(GzipCompressHttpBody(QByteArray("small")).isEmpty(),
+            "小于阈值的小请求体保持明文不强行压缩");
+    }
     ReportAi fullClient;
     QString result, failure;
     QObject::connect(&fullClient,&ReportAi::completed,[&](const QString& v){result=v;});
     QObject::connect(&fullClient,&ReportAi::failed,[&](const QString& v){failure=v;});
     const auto before = local.requests;
+    const auto beforeSubmitted = local.submitted_bodies.size();
+    const auto beforeGzip = local.gzip_requests;
     Check(fullClient.Start(full,local.endpoint(),"vision",{},&error,false,true) && Wait(fullClient) &&
-          !result.isEmpty() && local.requests-before==5 &&
-          local.last_body.contains(QStringLiteral("逐帧审阅记录").toUtf8()), "所有图像批次得到回复后汇总");
+          !result.isEmpty() && local.requests-before==5 && local.gzip_requests > beforeGzip &&
+          local.last_body.contains(QStringLiteral("逐帧审阅记录").toUtf8()), "所有图像批次得到回复后汇总并启用gzip压缩");
     bool observed = true;
     for (int i = 0; i < 4; ++i)
-      observed = observed && Instructions(local.submitted_bodies.at(before+i)) == ReportObservationInstructions();
+      observed = observed && Instructions(local.submitted_bodies.at(beforeSubmitted+i)) == ReportObservationInstructions();
     Check(observed && Instructions(local.last_body) == ReportWritingInstructions() &&
           HasWholeFilmJudgment(Instructions(local.last_body)) &&
           HasChronologicalEvidenceContract(Instructions(local.last_body)) &&
@@ -372,6 +441,27 @@ int main(int argc, char** argv) {
           local.last_body.contains(ReportColorNotes(full).toUtf8()) &&
           local.last_body.contains(QStringLiteral("不按记录顺序照抄").toUtf8()),
           "actual HTTP batches collect design evidence separately from final shared editorial synthesis");
+    {
+      ReportAi fallbackClient;
+      QString fbResult, fbError;
+      QObject::connect(&fallbackClient, &ReportAi::completed, [&](const QString& v) { fbResult = v; });
+      QObject::connect(&fallbackClient, &ReportAi::failed, [&](const QString& v) { fbError = v; });
+      local.reject_gzip_status = 415;
+      const int reqBefore = local.requests;
+      const int gzBefore = local.gzip_requests;
+      Check(fallbackClient.Start(data, local.endpoint(), "vision-model", {}, &error) && Wait(fallbackClient) &&
+            !fbResult.isEmpty() && fbError.isEmpty() &&
+            local.gzip_requests == gzBefore + 1 && local.requests == reqBefore + 2 &&
+            local.last_encoding.isEmpty(),
+            "接口返回415拒绝gzip时自动回退明文并成功完成");
+      const int reqSecond = local.requests;
+      const int gzSecond = local.gzip_requests;
+      fbResult.clear();
+      Check(fallbackClient.Start(data, local.endpoint(), "vision-model", {}, &error) && Wait(fallbackClient) &&
+            !fbResult.isEmpty() && local.gzip_requests == gzSecond && local.requests == reqSecond + 1,
+            "同一来源已降级后后续请求直接发明文不再重复试探gzip");
+      local.reject_gzip_status = 0;
+    }
     ReportData compact = full;
     compact.frames.clear();
     local.completion_replies = {Completion(QString(29000, QChar('x'))),
@@ -385,6 +475,15 @@ int main(int argc, char** argv) {
           local.last_body.contains(QStringLiteral("蓝底与重字对比").toUtf8()) &&
           local.last_body.contains(data.analysis.toUtf8()),
           "long batch evidence passes through shared compaction before final synthesis without dropping manual analysis");
+    // Intermediate observation batch truncated by max_tokens still carries forward its notes; final synthesis stays strict.
+    local.completion_replies = {
+        QByteArray(R"({"choices":[{"message":{"content":"00:00:00:00 帧 0：开场黑底高对比镜头观察完整保留。"},"finish_reason":"length"}]})"),
+        Completion(QStringLiteral("基于已保留的阶段观察完成最终报告。"))};
+    result.clear(); failure.clear();
+    Check(fullClient.Start(compact, local.endpoint(), "vision", {}, &error, false, true, FrameBatchDensity::Compact) &&
+          Wait(fullClient) && result.contains(QStringLiteral("最终报告")) && failure.isEmpty() &&
+          local.last_body.contains(QStringLiteral("开场黑底高对比镜头观察完整保留").toUtf8()),
+          "观察阶段触及max_tokens但已有正文时保留观察继续汇总，成文阶段仍严格校验完整");
     result.clear();
     full.frames.first().images.last() = temp.filePath("missing.jpg");
     Check(fullClient.Start(full,local.endpoint(),"vision",{},&error,false,true) && Wait(fullClient) &&
@@ -565,11 +664,13 @@ int main(int argc, char** argv) {
         ModelServiceHttpError(429, "{}", {}).contains(QStringLiteral("速率限制")),
         "429额度不足、限流和未知原因给出相应提示");
   auto* mediaChoice = report->findChild<QComboBox*>("reportDraftMedia");
-  Check(mediaChoice && mediaChoice->currentIndex() == 0, "默认选择整片逐帧");
+  Check(mediaChoice && mediaChoice->currentIndex() == 0 && mediaChoice->count() == 3 &&
+        mediaChoice->currentText().contains(QStringLiteral("高密度")),
+        "默认选择整片高密度逐帧并提供高清逐帧与关键帧取样三档");
   model_field->setCurrentIndex(model_field->findData("no-images"));
   Check(!generate->isEnabled(), "纯文字模型可见且禁止提交图像");
   model_field->setCurrentIndex(model_field->findData("vision-model"));
-  mediaChoice->setCurrentIndex(1);
+  mediaChoice->setCurrentIndex(2);
   local.status = 401;
   local.response = R"({"error":{"message":"unauthorized"}})";
   generate->click();

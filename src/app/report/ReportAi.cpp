@@ -24,6 +24,8 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 
 namespace lapian::report {
 QString ReportWritingInstructions() {
@@ -178,7 +180,7 @@ bool AddStrip(QJsonArray& content, const QVector<ReportFrame>& sequence, const Q
   return true;
 }
 
-QString ReadAnalysis(const QByteArray& bytes, bool gemini, QString* error) {
+QString ReadAnalysis(const QByteArray& bytes, bool gemini, QString* error, bool allowTruncated = false) {
   QJsonParseError parse_error;
   const auto document = QJsonDocument::fromJson(bytes, &parse_error);
   if (parse_error.error != QJsonParseError::NoError || !document.isObject()) {
@@ -190,10 +192,6 @@ QString ReadAnalysis(const QByteArray& bytes, bool gemini, QString* error) {
   const auto choice = choices.isEmpty() ? QJsonObject{} : choices.first().toObject();
   const auto message = choice.value("message").toObject();
   const auto reason = choice.value(gemini ? "finishReason" : "finish_reason").toString();
-  if (reason == "length" || reason == "MAX_TOKENS") {
-    *error = QStringLiteral("模型达到长度上限，未写完正文。可缩短已有草稿或改用输出额度更大的模型。");
-    return {};
-  }
   if (reason == "content_filter" || reason == "SAFETY" || !message.value("refusal").toString().isEmpty() ||
       !root.value("promptFeedback").toObject().value("blockReason").toString().isEmpty()) {
     *error = QStringLiteral("服务商拦截了本次生成，未返回可用正文。");
@@ -211,6 +209,11 @@ QString ReadAnalysis(const QByteArray& bytes, bool gemini, QString* error) {
       }
     }
   }
+  if (reason == "length" || reason == "MAX_TOKENS") {
+    if (allowTruncated && !text.trimmed().isEmpty()) return text.trimmed();
+    *error = QStringLiteral("模型达到长度上限，未写完正文。可缩短已有草稿或改用输出额度更大的模型。");
+    return {};
+  }
   if (text.trimmed().isEmpty()) {
     *error = !message.value("reasoning_content").toString().isEmpty()
         ? QStringLiteral("模型只返回了推理内容，未给出报告正文。可重新生成或更换模型。")
@@ -220,7 +223,62 @@ QString ReadAnalysis(const QByteArray& bytes, bool gemini, QString* error) {
   return text.trimmed();
 }
 
+constexpr qsizetype kMinGzipBodyBytes = 4096;
+
+uint32_t GzipCrc32(const char* data, qsizetype size) {
+  static const auto table = [] {
+    std::array<uint32_t, 256> t{};
+    for (uint32_t i = 0; i < 256; ++i) {
+      uint32_t c = i;
+      for (int k = 0; k < 8; ++k) c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+      t[i] = c;
+    }
+    return t;
+  }();
+  uint32_t crc = 0xFFFFFFFFu;
+  const auto* bytes = reinterpret_cast<const uint8_t*>(data);
+  for (qsizetype i = 0; i < size; ++i) crc = table[(crc ^ bytes[i]) & 0xFFu] ^ (crc >> 8);
+  return crc ^ 0xFFFFFFFFu;
+}
+
+void AppendLe32(QByteArray& out, uint32_t v) {
+  out.append(static_cast<char>(v & 0xFFu));
+  out.append(static_cast<char>((v >> 8) & 0xFFu));
+  out.append(static_cast<char>((v >> 16) & 0xFFu));
+  out.append(static_cast<char>((v >> 24) & 0xFFu));
+}
+
+QString OriginKey(const QUrl& url) {
+  const int defaultPort = url.scheme() == QStringLiteral("https") ? 443 : 80;
+  return url.scheme().toLower() + QStringLiteral("://") + url.host().toLower() +
+         QStringLiteral(":") + QString::number(url.port(defaultPort));
+}
+
+bool ShouldRetryWithoutGzip(int status) {
+  return status == 400 || status == 415 || status == 501;
+}
+
 }  // namespace
+
+QByteArray GzipCompressHttpBody(const QByteArray& raw) {
+  if (raw.size() < kMinGzipBodyBytes) return {};
+  // qCompress format: 4-byte big-endian size + 2-byte zlib header + raw deflate + 4-byte adler32.
+  const QByteArray zlib = qCompress(raw, 6);
+  if (zlib.size() <= 10) return {};
+  const qsizetype deflate_len = zlib.size() - 10;
+  if (deflate_len + 18 >= raw.size()) return {};
+  QByteArray gz;
+  gz.reserve(deflate_len + 18);
+  // RFC 1952 10-byte gzip header: ID1 ID2 CM FLG MTIME(4) XFL OS
+  static constexpr char kHeader[10] = {
+      static_cast<char>(0x1f), static_cast<char>(0x8b), 0x08, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, static_cast<char>(0xff)};
+  gz.append(kHeader, 10);
+  gz.append(zlib.constData() + 6, deflate_len);
+  AppendLe32(gz, GzipCrc32(raw.constData(), raw.size()));
+  AppendLe32(gz, static_cast<uint32_t>(raw.size()));
+  return gz;
+}
 
 bool ResolveReportAiEndpoint(const QString& text, QUrl* endpoint, QString* error) {
   const QUrl url(text.trimmed(), QUrl::StrictMode);
@@ -345,8 +403,9 @@ bool BuildReportAiRequest(const ReportData& data, const QString& model,
 }
 
 struct FrameReview {
-  FrameReview(const ReportData& source, const QUrl& endpoint, const QString& selected, const QByteArray& credential)
-    : data(source), reader(source), url(endpoint), model(selected), key(credential) {}
+  FrameReview(const ReportData& source, const QUrl& endpoint, const QString& selected,
+              const QByteArray& credential, FrameBatchDensity batchDensity)
+    : data(source), reader(source, batchDensity), url(endpoint), model(selected), key(credential) {}
   ReportData data;
   ReportFrameBatches reader;
   QUrl url;
@@ -383,7 +442,7 @@ void ReportAi::NextBatch() {
       QByteArray body;
       if (!batch.parts.isEmpty()) {
         job->phase = FrameReview::Frames;
-        body = ReviewRequest(*job,ReportObservationInstructions(),batch.parts,2048);
+        body = ReviewRequest(*job,ReportObservationInstructions(),batch.parts,4096);
         batch.parts = {};
         job->pending = std::move(batch);
       } else {
@@ -432,7 +491,8 @@ ReportAi::~ReportAi() {
 }
 
 bool ReportAi::Start(const ReportData& data, const QString& endpoint, const QString& model,
-                     const QString& api_key, QString* error, bool sendVideo, bool allFrames) {
+                     const QString& api_key, QString* error, bool sendVideo, bool allFrames,
+                     FrameBatchDensity density) {
   if (busy()) {
     if (error) *error = QStringLiteral("正在生成分析。");
     return false;
@@ -463,7 +523,7 @@ bool ReportAi::Start(const ReportData& data, const QString& endpoint, const QStr
     }
     geminiVideo_ = false;
     canceled_ = false;
-    review_ = std::make_shared<FrameReview>(data,url,model,key);
+    review_ = std::make_shared<FrameReview>(data, url, model, key, density);
     emit progress(QStringLiteral("准备连续帧…"));
     NextBatch();
     return true;
@@ -520,7 +580,7 @@ bool ReportAi::Send(const ReportData& data, QUrl url, const QString& model, cons
   return true;
 }
 
-void ReportAi::Post(const QUrl& url, const QByteArray& key, const QByteArray& body) {
+void ReportAi::Post(const QUrl& url, const QByteArray& key, const QByteArray& body, bool allowGzip) {
   QNetworkRequest request(url);
   request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
   request.setRawHeader("Accept", "application/json");
@@ -530,10 +590,26 @@ void ReportAi::Post(const QUrl& url, const QByteArray& key, const QByteArray& bo
   }
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
   request.setTransferTimeout(kTimeoutMs);
+
+  QByteArray wire = body;
+  bool gzipped = false;
+  if (allowGzip && !gzip_rejected_origins_.contains(OriginKey(url))) {
+    const QByteArray compressed = GzipCompressHttpBody(body);
+    if (!compressed.isEmpty()) {
+      wire = compressed;
+      gzipped = true;
+      request.setRawHeader("Content-Encoding", "gzip");
+    }
+  }
+  last_post_url_ = url;
+  last_post_key_ = key;
+  last_post_raw_ = gzipped ? body : QByteArray{};
+  last_post_gzipped_ = gzipped;
+
   response_.clear();
   failure_.clear();
   canceled_ = false;
-  reply_ = manager_->post(request, body);
+  reply_ = manager_->post(request, wire);
   reply_->setReadBufferSize(kMaxResponseBytes + 1);
   connect(reply_, &QNetworkReply::readyRead, this, [this]() {
     response_.append(reply_->readAll());
@@ -564,6 +640,19 @@ void ReportAi::Finish() {
   const auto network_error = reply->error();
   reply_.clear();
   reply->deleteLater();
+  if (!canceled_ && failure_.isEmpty() && last_post_gzipped_ && ShouldRetryWithoutGzip(status)) {
+    const QUrl retryUrl = last_post_url_;
+    const QByteArray retryKey = last_post_key_;
+    const QByteArray retryBody = last_post_raw_;
+    gzip_rejected_origins_.insert(OriginKey(retryUrl));
+    last_post_raw_.clear();
+    last_post_gzipped_ = false;
+    response_.clear();
+    Post(retryUrl, retryKey, retryBody, false);
+    return;
+  }
+  last_post_raw_.clear();
+  last_post_gzipped_ = false;
   QString error = failure_;
   if (canceled_) {
     error = QStringLiteral("已取消分析。");
@@ -577,7 +666,8 @@ void ReportAi::Finish() {
     error = QStringLiteral("服务返回的内容过大。");
   }
   QString analysis;
-  if (error.isEmpty()) analysis = ReadAnalysis(response_, geminiVideo_, &error);
+  const bool allowTruncated = review_ && review_->phase != FrameReview::Summary;
+  if (error.isEmpty()) analysis = ReadAnalysis(response_, geminiVideo_, &error, allowTruncated);
   response_.clear();
   if (review_) {
     const auto job = review_;

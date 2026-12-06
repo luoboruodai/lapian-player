@@ -37,6 +37,7 @@ namespace lapian::report {
 namespace {
 using namespace lapian::ui;
 enum ModelRole { ModelId = Qt::UserRole, ChosenModel, ModelDetail };
+enum class MediaChoice { CompactFrames = 0, AllFrames = 1, SampledFrames = 2, VideoProxy = 3 };
 
 class ChevronCombo final : public QComboBox {
  public:
@@ -281,8 +282,9 @@ class DraftDialog final : public QDialog {
     media_ = new ChevronCombo(model_panel_);
     media_->setObjectName("reportDraftMedia");
     media_->setAccessibleName(QStringLiteral("发送素材"));
-    media_->addItem(QStringLiteral("整片逐帧与全部标记、截图"));
-    media_->addItem(QStringLiteral("关键帧取样"));
+    media_->addItem(QStringLiteral("整片高密度逐帧（紧凑压缩，省批次）"), static_cast<int>(MediaChoice::CompactFrames));
+    media_->addItem(QStringLiteral("整片高清逐帧与全部标记、截图"), static_cast<int>(MediaChoice::AllFrames));
+    media_->addItem(QStringLiteral("关键帧取样"), static_cast<int>(MediaChoice::SampledFrames));
     section->addWidget(media_);
     content->addWidget(model_panel_);
   }
@@ -523,17 +525,25 @@ class DraftDialog final : public QDialog {
     const bool supportsVideo = ReportVideoInput(QUrl(endpoint_->text()), SelectedModel()) != VideoInput::None;
     {
       QSignalBlocker block(media_);
-      if (supportsVideo && media_->count() == 2) media_->addItem(QStringLiteral("整片视频小样（最高 1080p）"));
-      if (!supportsVideo && media_->count() == 3) {
-        if (media_->currentIndex() == 2) media_->setCurrentIndex(0);
-        media_->removeItem(2);
+      const int videoIndex = media_->findData(static_cast<int>(MediaChoice::VideoProxy));
+      if (supportsVideo && videoIndex < 0)
+        media_->addItem(QStringLiteral("整片视频小样（最高 1080p）"), static_cast<int>(MediaChoice::VideoProxy));
+      if (!supportsVideo && videoIndex >= 0) {
+        if (media_->currentIndex() == videoIndex) media_->setCurrentIndex(0);
+        media_->removeItem(videoIndex);
       }
     }
     const bool acceptsImages = manual_ || catalog_.Images(SelectedModel()) != ImageSupport::Unsupported;
     media_->setEnabled(!busy && acceptsImages);
-    const QString payload = media_->currentIndex() == 0 ? QStringLiteral("每帧按顺序缩图分组，另附全部标记与截图。按批次计费。") :
-                            media_->currentIndex() == 1 ? QStringLiteral("发送分镜与关键帧图，最多 16 张。") :
-                                                          QStringLiteral("发送含音轨的视频小样。");
+    const auto choice = static_cast<MediaChoice>(media_->currentData().toInt());
+    const QString payload =
+        choice == MediaChoice::CompactFrames
+            ? QStringLiteral("每 36 帧拼成 6×6 高密度图分批发送（HTTP gzip 压缩传输），另附全部标记与截图。")
+        : choice == MediaChoice::AllFrames
+            ? QStringLiteral("每 16 帧拼成 4×4 高清图分批发送（HTTP gzip 压缩传输），另附全部标记与截图。")
+        : choice == MediaChoice::SampledFrames
+            ? QStringLiteral("发送分镜与关键帧图，最多 16 张（HTTP gzip 压缩传输）。")
+            : QStringLiteral("发送含音轨的视频小样。");
     disclosure_->setText(acceptsImages ? host + "　" + payload : QStringLiteral("此模型不支持图文起草，请选择其他模型。"));
     generate_->setVisible(modelStage && !busy);
     generate_->setEnabled(!busy && modelStage && !SelectedModel().isEmpty() && acceptsImages);
@@ -601,10 +611,15 @@ class DraftDialog final : public QDialog {
       return;
     }
     QString why;
-    const bool sendVideo = media_->currentIndex() == 2;
+    const auto choice = static_cast<MediaChoice>(media_->currentData().toInt());
+    const bool sendVideo = choice == MediaChoice::VideoProxy;
+    const bool allFrames = choice == MediaChoice::CompactFrames || choice == MediaChoice::AllFrames;
+    const FrameBatchDensity density = choice == MediaChoice::CompactFrames
+                                          ? FrameBatchDensity::Compact
+                                          : FrameBatchDensity::Standard;
     if (sendVideo) ShowStatus(QStringLiteral("正在生成全片视频小样…"));
     const bool started = ai_.Start(source_(), endpoint_->text(), SelectedModel(),
-                                   QString::fromUtf8(connectedKey_), &why, sendVideo, media_->currentIndex() == 0);
+                                   QString::fromUtf8(connectedKey_), &why, sendVideo, allFrames, density);
     if (!started) {
       ShowStatus(why, true);
       return;
