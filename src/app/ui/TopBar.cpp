@@ -142,6 +142,7 @@ TopBar::TopBar(QWidget* parent) : QWidget(parent) {
   fps_badge_ = fps_badge;
   row->addWidget(mode_chip, 0, Qt::AlignVCenter);
   mode_chip_ = mode_chip;
+  mode_chip_->setMinimumWidth(96);
   mode_layout_ = mode_layout;
 
   // 在线清晰度入口（T8.9/T8.12 的原对象，默认隐藏）；放在模式 chip 右侧。

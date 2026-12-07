@@ -277,6 +277,16 @@ void DrawGlyph(QPainter& painter, GlyphId id, const QColor& color) {
       painter.drawPolyline(Poly({{2.2, 12.8}, {2.2, 4.0}, {6.2, 4.0}, {7.6, 5.8},
                                  {13.8, 5.8}, {13.8, 12.8}, {2.2, 12.8}}));
       break;
+    case GlyphId::kSceneCut: {
+      // 剪刀/场景切点图标：清晰对称的双环手柄 + 交叉刀刃 + 中间切线，与同排 16px 图标线条粗细一致
+      painter.setPen(stroke);
+      painter.setBrush(Qt::NoBrush);
+      painter.drawEllipse(QPointF(4.4, 4.6), 2.1, 2.1);
+      painter.drawEllipse(QPointF(4.4, 11.4), 2.1, 2.1);
+      painter.drawLine(QPointF(6.1, 5.7), QPointF(13.6, 11.8));
+      painter.drawLine(QPointF(6.1, 10.3), QPointF(13.6, 4.2));
+      break;
+    }
   }
 }
 

@@ -21,8 +21,8 @@ jobs:
         shell: pwsh
         run: |
           $cmake = Get-Content CMakeLists.txt -Raw -Encoding UTF8
-          if ($cmake -notmatch 'project\s*\(\s*lapian\s+VERSION\s+0\.2\.0\b') {
-            throw 'This workflow packages only Lapian 0.2.0.'
+          if ($cmake -notmatch 'project\s*\(\s*lapian\s+VERSION\s+0\.3\.0\b') {
+            throw 'This workflow packages only Lapian 0.3.0.'
           }
 
       - name: Install Qt 6.8.3
@@ -107,14 +107,14 @@ jobs:
         shell: pwsh
         run: |
           pwsh -NoProfile -File scripts/ci-windows-smoke.ps1 `
-            -SetupPath out/package/Lapian-0.2.0-setup.exe
+            -SetupPath out/package/Lapian-0.3.0-setup.exe
           if ($LASTEXITCODE -ne 0) { throw 'Installed application smoke test failed' }
 
       - name: Record artifact identity
         shell: pwsh
         run: |
-          $items = @('out/package/Lapian-0.2.0-setup.exe',
-                     'out/package/Lapian-0.2.0-portable.zip')
+          $items = @('out/package/Lapian-0.3.0-setup.exe',
+                     'out/package/Lapian-0.3.0-portable.zip')
           $lines = foreach ($item in $items) {
             if (-not (Test-Path $item)) { throw "Missing artifact: $item" }
             '{0}  {1}' -f (Get-FileHash $item -Algorithm SHA256).Hash.ToLowerInvariant(),
@@ -127,10 +127,10 @@ jobs:
       - name: Upload Windows release candidates
         uses: actions/upload-artifact@v4
         with:
-          name: Lapian-0.2.0-windows-x64-${{ github.sha }}
+          name: Lapian-0.3.0-windows-x64-${{ github.sha }}
           if-no-files-found: error
           path: |
-            out/package/Lapian-0.2.0-setup.exe
-            out/package/Lapian-0.2.0-portable.zip
+            out/package/Lapian-0.3.0-setup.exe
+            out/package/Lapian-0.3.0-portable.zip
             out/package/package-report.txt
             out/package/SHA256SUMS.txt

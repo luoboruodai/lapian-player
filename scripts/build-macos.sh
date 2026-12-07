@@ -27,4 +27,10 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DCURL_ROOT="$CURL_ROOT"
 
 cmake --build "$BUILD_DIR" --parallel
+if [[ ! -e "$BUILD_DIR/lib" ]]; then
+  ln -s "$FFMPEG_ROOT/lib" "$BUILD_DIR/lib"
+fi
+if [[ ! -e "$BUILD_DIR/bin/lapian.app/Contents/lib" ]]; then
+  ln -s "$FFMPEG_ROOT/lib" "$BUILD_DIR/bin/lapian.app/Contents/lib"
+fi
 ctest --test-dir "$BUILD_DIR" --output-on-failure

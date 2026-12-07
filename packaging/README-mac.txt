@@ -10,6 +10,8 @@
    不要关闭系统完整安全性设置。
 4. 打开本地视频：Cmd+O（界面也显示 Ctrl+O）；B 站在线：Cmd/Ctrl+U。
    Space 播放/暂停；PgUp/PgDn 逐帧；I/O 设置 A/B；L 循环；S 截图。
+   播放栏剪刀按钮可按低／中／高灵敏度检测硬切与 MG 转场；单击镜头跳转，
+   双击设为 A/B 工作区。F 或双击画面进入纯视频全屏，Esc／F／再次双击退出。
    在标记或截图页按住鼠标左键拖框，右键选中项进行批量操作。标记可复制帧号
    或删除，截图可打开所在文件夹或永久清理。软件创建的空截图文件夹会自动移除。
 5. 标记和备注默认写在视频旁的 <视频名>.lapian.json；不可写时回退到
@@ -29,7 +31,10 @@ English
    and choose Open. Do not disable system-wide security protections.
 4. Open a local video with Cmd+O (the UI also shows Ctrl+O), or a Bilibili URL
    with Cmd/Ctrl+U. Space: play/pause. PgUp/PgDn: frame step. I/O: A/B range.
-   L: loop. S: source-resolution PNG snapshot.
+   L: loop. S: source-resolution PNG snapshot. The scissors button detects hard
+   cuts and motion-graphics transitions at three sensitivity levels. Click a shot
+   to jump, or double-click to set an A/B range. F or double-click enters video-only
+   fullscreen; Esc, F or another double-click returns to the workspace.
    Drag to select marks or snapshots, then right-click the selection. Copy frame
    numbers or delete marks. Open a snapshot folder or permanently delete the
    selected PNGs. Empty folders created by this build are removed automatically.
@@ -56,7 +61,7 @@ Press I and O to set the first and last frame, then use Export Clip between Mark
 默认「整片逐帧」按播放顺序把所有帧缩成分格图，另外提交全部标记和截图。每批次向所选服务请求一次观察，全部成功后再汇总；窗口显示服务已确认的帧数。也可选择关键帧取样。支持视频的模型另可发送含音轨的 1080p 小样。
 Open Report (⌘⇧E) to write alongside playback. Drafting defaults to consecutive frame sheets plus all marks and snapshots. It sends batches to the selected provider, then requests a synthesis. Keyframe sampling and supported whole-film proxies are optional. PDF export works offline.
 
-本地构建 / Local build  0.2.0
-发行版本 / Release  https://github.com/luoboruodai/lapian-player/releases/tag/v0.2.0
+本地构建 / Local build  0.3.0
+发行版本 / Release  https://github.com/luoboruodai/lapian-player/releases/tag/v0.3.0
 Upstream / 原作者: https://github.com/HappinessJo/lapian-player
 License: MIT plus third-party licenses in Contents/Resources/licenses.

@@ -8,6 +8,7 @@
 class BannerSlot;
 class PlayerSplitter;
 class QResizeEvent;
+class QVariantAnimation;
 class StageStack;
 class TimelinePanel;
 class TopBar;
@@ -59,7 +60,7 @@ class PlayerShell : public QWidget {
   void DragSplitter(bool vertical, int delta);
   bool timelineUserResized() const { return timeline_user_resized_; }
 
-  void SetInspectorCollapsed(bool collapsed);
+  void SetInspectorCollapsed(bool collapsed, bool animate = false);
   bool inspector_collapsed() const { return inspector_collapsed_; }
   void SetFullScreenChrome(bool fullscreen);
   bool fullscreen_chrome() const { return fullscreen_chrome_; }
@@ -86,6 +87,8 @@ class PlayerShell : public QWidget {
   void ApplySplitSizes();
   void ApplyTimelineConstraints();
   void ApplyWorkspaceMargins();
+  void StopInspectorAnimation();
+  void ApplyInspectorWidthNow(int width);
 
   TopBar* top_bar_ = nullptr;
   BannerSlot* banner_ = nullptr;
@@ -98,6 +101,7 @@ class PlayerShell : public QWidget {
   lapian::ui::InspectorPanel* inspector_panel_ = nullptr;
   PlayerSplitter* v_split_ = nullptr;
   PlayerSplitter* h_split_ = nullptr;
+  QVariantAnimation* inspector_anim_ = nullptr;
 
   lapian::ui::Tokens tokens_ = lapian::ui::TokensFor(lapian::ui::Density::kRegular);
   bool has_density_ = false;

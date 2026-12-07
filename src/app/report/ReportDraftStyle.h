@@ -40,7 +40,9 @@ inline QString ReportDraftStyle() {
     #reportDraftDialog #reportDraftStatus { color: @dim; }
     #reportDraftDialog #reportDraftStatus[error="true"] { color: @error; background: @errorbg; border: 1px solid @errorline; border-radius: 4px; }
     #reportDraftDialog #reportDraftProgress { background: @surface; border: none; }
+    #reportDraftDialog #reportDraftProgress[idle="true"] { background: transparent; }
     #reportDraftDialog #reportDraftProgress::chunk { background: @accent; }
+    #reportDraftDialog #reportDraftProgress[idle="true"]::chunk { background: transparent; }
   )QSS");
   const std::pair<const char*, const char*> colors[] = {{"@bg", kColorAppBg},
                                                         {"@text", kColorText},

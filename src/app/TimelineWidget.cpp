@@ -59,6 +59,7 @@ void TimelineWidget::Clear() {
   ClearWaveform();
   loop_range_.Clear();
   marks_.clear();
+  scene_cuts_.clear();
   SetFrameCount(0);
 }
 
@@ -507,6 +508,21 @@ void TimelineWidget::ClearMarks() {
   update();
 }
 
+void TimelineWidget::SetSceneCuts(std::vector<std::int64_t> frames) {
+  std::sort(frames.begin(), frames.end());
+  frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+  scene_cuts_ = std::move(frames);
+  update();
+}
+
+void TimelineWidget::ClearSceneCuts() {
+  if (scene_cuts_.empty()) {
+    return;
+  }
+  scene_cuts_.clear();
+  update();
+}
+
 std::int64_t TimelineWidget::MarkFrameAtX(double x, double tolerance_px) const {
   if (marks_.empty() || model_.frame_count() <= 0) {
     return -1;
@@ -698,6 +714,39 @@ void TimelineWidget::DrawLoopRange(QPainter& painter, const QRectF& rect) {
   }
 }
 
+void TimelineWidget::DrawSceneCuts(QPainter& painter, const QRectF& rect) {
+  if (scene_cuts_.empty() || model_.frame_count() <= 0) {
+    return;
+  }
+  const double bottom = rect.bottom();
+  const double top = height_policy_ == HeightPolicy::kFill
+                         ? static_cast<double>(RulerHeight())
+                         : 0.0;
+  const QColor line_color(125, 207, 255, 130);
+  const QColor tick_color(QStringLiteral("#7dcfff"));
+  painter.save();
+  int last_x = std::numeric_limits<int>::min();
+  for (const std::int64_t frame : scene_cuts_) {
+    if (frame <= 0 || frame >= model_.frame_count()) {
+      continue;
+    }
+    const double x = model_.FrameToX(frame);
+    if (x < -1.0 || x > static_cast<double>(width()) + 1.0) {
+      continue;
+    }
+    const int rounded_x = static_cast<int>(std::lround(x));
+    if (rounded_x == last_x) {
+      continue;
+    }
+    last_x = rounded_x;
+    const double line_x = std::floor(x) + 0.5;
+    painter.setPen(QPen(line_color, 1.0, Qt::DashLine));
+    painter.drawLine(QPointF(line_x, top + 6.0), QPointF(line_x, bottom));
+    painter.fillRect(QRectF(line_x - 1.0, top, 2.0, 6.0), tick_color);
+  }
+  painter.restore();
+}
+
 void TimelineWidget::DrawMarks(QPainter& painter, const QRectF& rect) {
   if (marks_.empty() || model_.frame_count() <= 0) {
     return;
@@ -857,6 +906,10 @@ void TimelineWidget::paintEvent(QPaintEvent* event) {
 
   // 色条叠加在刻度/波形之上，播放头最后绘制以保持可见。
   DrawLoopRange(painter,
+                QRectF(0.0, 0.0, static_cast<double>(width()),
+                       static_cast<double>(ContentBottom())));
+  // 场景切点在色条之上、手动标记之下：浅青色虚线 + 顶刻度。
+  DrawSceneCuts(painter,
                 QRectF(0.0, 0.0, static_cast<double>(width()),
                        static_cast<double>(ContentBottom())));
   // 标记在色条之上、播放头之下：粉色竖线 + 小旗。

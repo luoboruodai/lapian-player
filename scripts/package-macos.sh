@@ -7,7 +7,7 @@ FFMPEG_ROOT="${FFMPEG_ROOT:-$ROOT/third_party/ffmpeg/macos/ffmpeg-${FFMPEG_VERSI
 WORK="$ROOT/build/macos-package"
 OUT="$ROOT/build/macos-dist"
 CANDIDATE="$WORK/output"
-VERSION="${VERSION:-0.2.0}"
+VERSION="${VERSION:-0.3.0}"
 APP="$WORK/Lapian.app"
 DMG_NAME="Lapian-${VERSION}-macos-arm64"
 MACDEPLOYQT="${MACDEPLOYQT:-$(brew --prefix qtbase)/bin/macdeployqt}"
@@ -35,11 +35,15 @@ mkdir -p "$WORK" "$CANDIDATE" "$OUT"
 cp -R "$BUILD_DIR/bin/lapian.app" "$APP"
 test -x "$APP/Contents/MacOS/lapian-clip-ffmpeg"
 "$MACDEPLOYQT" "$APP" -executable="$APP/Contents/MacOS/lapian-clip-ffmpeg" -always-overwrite -verbose=1 -libpath="$FFMPEG_ROOT/lib" -libpath="$(brew --prefix)/lib"
+rm -f "$APP/Contents/lib"
+ln -s Frameworks "$APP/Contents/lib"
 rm -rf "$APP/Contents/Frameworks/QtQml.framework" \
   "$APP/Contents/Frameworks/QtQmlMeta.framework" \
   "$APP/Contents/Frameworks/QtQmlModels.framework" \
   "$APP/Contents/Frameworks/QtQmlWorkerScript.framework" \
-  "$APP/Contents/Frameworks/QtQuick.framework"
+  "$APP/Contents/Frameworks/QtQuick.framework" \
+  "$APP/Contents/Frameworks/QtVirtualKeyboard.framework" \
+  "$APP/Contents/Frameworks/QtVirtualKeyboardQml.framework"
 rm -f "$APP/Contents/PlugIns/platforminputcontexts/libqtvirtualkeyboardplugin.dylib" \
   "$APP/Contents/PlugIns/iconengines/libqsvgicon.dylib" \
   "$APP/Contents/PlugIns/imageformats/libqpdf.dylib" \

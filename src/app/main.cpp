@@ -288,7 +288,9 @@ void RunReadoutEditTest(MainWindow& window) {
     goto_100();
     window.ToggleFullScreenForTest();
     QCoreApplication::processEvents();
-    log_m7("fullscreen", &m7_baseline);
+    check("fullscreen-pure-chrome",
+          window.FullScreenChromeForTest().contains(QStringLiteral("transport=0")) &&
+              window.FullScreenChromeForTest().contains(QStringLiteral("timeline=0")));
     // M5 第 17 行：全屏时全屏按钮的 tooltip 变成"退出全屏（Esc）"。
     if (QWidget* full = window.findChild<QWidget*>(QStringLiteral("v2FullScreenButton"))) {
       std::fprintf(stderr, "T6.2 readout_exit_tooltip %s\n",
@@ -299,6 +301,7 @@ void RunReadoutEditTest(MainWindow& window) {
     }
     window.ToggleFullScreenForTest();
     QCoreApplication::processEvents();
+    log_m7("after-fullscreen", &m7_baseline);
     if (QWidget* full = window.findChild<QWidget*>(QStringLiteral("v2FullScreenButton"))) {
       check("m5-enter-fullscreen-tooltip",
             full->toolTip() == QStringLiteral("全屏（F / 双击画面）"));
@@ -4387,28 +4390,24 @@ int main(int argc, char* argv[]) {
           check("gfx-grew", gfx.width() > state->normal_gfx.width() &&
                                 gfx.height() > state->normal_gfx.height());
           check_swap("swap-fullscreen");
-          check("timeline-visible", window.TimelineVisibleForTest());
-          check("infobar-visible", window.InfoBarVisibleForTest());
-          check("info-frame-100",
-                window.InfoFrameTextForTest().contains(QStringLiteral("100")));
+          check("timeline-hidden", !window.TimelineVisibleForTest());
           check("frame-100", window.CurrentFrameForTest() == 100);
           check("display-1920x1080",
                 window.SnapshotDisplaySizeForTest() == QSize(1920, 1080));
-          // A.8：全屏 chrome 断言。旧壳返回 v2=0（没有顶栏/横幅，状态栏与
-          // 检查器在全屏下保留），所以隐藏类断言只在 v2 壳里检查。
+          // 纯粹全屏画面：所有软件壳层元素均隐藏。
           const QString chrome = window.FullScreenChromeForTest();
           std::fprintf(stderr, "T6.1 fullscreen_chrome chrome=%s\n",
                        chrome.toUtf8().constData());
           std::fflush(stderr);
           check("chrome-appbar", chrome.contains(QStringLiteral("appbar=0")));
-          check("chrome-timeline", chrome.contains(QStringLiteral("timeline=1")));
+          check("chrome-timeline", chrome.contains(QStringLiteral("timeline=0")));
           if (chrome.contains(QStringLiteral("v2=1"))) {
             check("chrome-banner", chrome.contains(QStringLiteral("banner=0")));
             check("chrome-status", chrome.contains(QStringLiteral("status=0")));
             check("chrome-inspector",
                   chrome.contains(QStringLiteral("inspector=0")));
             check("chrome-transport",
-                  chrome.contains(QStringLiteral("transport=1")));
+                  chrome.contains(QStringLiteral("transport=0")));
           }
           // 全屏布局截图：视频区是原生 HWND，grab() 只能拿到黑底；截图只用于
           // 证明时间轴/信息栏/侧栏没有被全屏裁掉（已知限制，见交接）。

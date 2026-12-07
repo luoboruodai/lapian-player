@@ -434,3 +434,15 @@ add_test(NAME lapian_clip_export_test COMMAND lapian_clip_export_test)
 add_test(NAME lapian_clip_export_preroll_test COMMAND lapian_clip_export_test
   "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/clip-edit-list.mp4")
 set_tests_properties(lapian_clip_export_test lapian_clip_export_preroll_test PROPERTIES TIMEOUT 60)
+
+add_executable(lapian_scene_detect_test scene_detect_test.cpp
+  ../src/app/SceneDetect.cpp ../src/app/SceneDetect.h
+  ../src/app/SceneDetectDialog.cpp ../src/app/SceneDetectDialog.h
+  ../src/app/ui/Theme.cpp)
+lapian_apply_common_options(lapian_scene_detect_test)
+target_include_directories(lapian_scene_detect_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_compile_definitions(lapian_scene_detect_test PRIVATE
+  SCENE_CUT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/report-color-cut.mp4")
+target_link_libraries(lapian_scene_detect_test PRIVATE lapian_media lapian_snapshot Qt6::Widgets)
+lapian_copy_ffmpeg_dlls(lapian_scene_detect_test)
+add_test(NAME lapian_scene_detect_test COMMAND lapian_scene_detect_test)

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(lapian
-  VERSION 0.2.0
+  VERSION 0.3.0
   DESCRIPTION "拉片软件 — 帧级参考片审阅器"
   LANGUAGES CXX)
 
@@ -27,6 +27,10 @@ include(Dependencies)
 if(APPLE)
   enable_language(OBJCXX)
   include(MacDependencies)
+  set(CMAKE_INSTALL_RPATH "@executable_path/../lib")
+  set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
+  set(CMAKE_BUILD_RPATH_USE_LINK_PATH FALSE)
+  set(CMAKE_INSTALL_RPATH_USE_LINK_PATH FALSE)
 endif()
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Network)
