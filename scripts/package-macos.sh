@@ -35,14 +35,15 @@ mkdir -p "$WORK" "$CANDIDATE" "$OUT"
 cp -R "$BUILD_DIR/bin/lapian.app" "$APP"
 test -x "$APP/Contents/MacOS/lapian-clip-ffmpeg"
 "$MACDEPLOYQT" "$APP" -executable="$APP/Contents/MacOS/lapian-clip-ffmpeg" -always-overwrite -verbose=1 -libpath="$FFMPEG_ROOT/lib" -libpath="$(brew --prefix)/lib"
-if [[ ! -e "$APP/Contents/lib" ]]; then
-  ln -s Frameworks "$APP/Contents/lib"
-fi
+rm -f "$APP/Contents/lib"
+ln -s Frameworks "$APP/Contents/lib"
 rm -rf "$APP/Contents/Frameworks/QtQml.framework" \
   "$APP/Contents/Frameworks/QtQmlMeta.framework" \
   "$APP/Contents/Frameworks/QtQmlModels.framework" \
   "$APP/Contents/Frameworks/QtQmlWorkerScript.framework" \
-  "$APP/Contents/Frameworks/QtQuick.framework"
+  "$APP/Contents/Frameworks/QtQuick.framework" \
+  "$APP/Contents/Frameworks/QtVirtualKeyboard.framework" \
+  "$APP/Contents/Frameworks/QtVirtualKeyboardQml.framework"
 rm -f "$APP/Contents/PlugIns/platforminputcontexts/libqtvirtualkeyboardplugin.dylib" \
   "$APP/Contents/PlugIns/iconengines/libqsvgicon.dylib" \
   "$APP/Contents/PlugIns/imageformats/libqpdf.dylib" \
