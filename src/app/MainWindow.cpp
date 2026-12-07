@@ -68,6 +68,7 @@
 #include <cstdio>
 #include <cmath>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>

@@ -48,7 +48,7 @@ cd "$BUILD"
   --prefix=/usr/local \
   --install-name-dir=@rpath \
   --datadir=share/ffmpeg \
-  '--extra-ldflags=-Wl,-headerpad_max_install_names -Wl,-rpath,@executable_path/../lib' \
+  '--extra-ldflags=-Wl,-headerpad_max_install_names -Wl,-rpath,@executable_path/../lib -Wl,-rpath,@executable_path/../Frameworks' \
   --arch=arm64 \
   --target-os=darwin \
   --cc=clang \
@@ -85,7 +85,7 @@ cd "$BUILD"
   --enable-swresample
 make -j"$JOBS"
 make install DESTDIR="$INSTALL"
-install_name_tool -add_rpath '@executable_path/../lib' "$INSTALL/bin/ffmpeg"
+cp "$BUILD/ffmpeg_g" "$INSTALL/bin/ffmpeg"
 cp "$BUILD/ffbuild/config.log" "$INSTALL/build-config.log"
 cp "$SOURCE/LICENSE.md" "$INSTALL/FFMPEG-LICENSE.md"
 printf '%s\n' "$INSTALL"
