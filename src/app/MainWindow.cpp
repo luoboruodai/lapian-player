@@ -1,4 +1,5 @@
 #include "app/MainWindow.h"
+#include "app/SceneDetectDialog.h"
 #include "app/report/ReportWindows.h"
 #include "app/report/ReportFrames.h"
 
@@ -130,7 +131,8 @@ extern "C" {
 namespace {
 
 QLabel* AddStatusTag(QWidget* group, QHBoxLayout* row, const QString& id,
-                     const QString& initialText, const QString& tooltip, lapian::ui::GlyphId glyph) {
+                     const QString& initialText, const QString& tooltip, lapian::ui::GlyphId glyph,
+                     int min_value_width = 0) {
   using namespace lapian::ui;
   auto* tag = new QWidget(group);
   tag->setProperty("statusChip", true);
@@ -147,7 +149,11 @@ QLabel* AddStatusTag(QWidget* group, QHBoxLayout* row, const QString& id,
   layout->addWidget(icon);
   auto* value = new QLabel(initialText, tag);
   value->setObjectName(id);
-  value->setFont(UiFont(11));
+  value->setFont(MonoFont(11));
+  value->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+  if (min_value_width > 0) {
+    value->setMinimumWidth(min_value_width);
+  }
   value->setToolTip(tooltip);
   layout->addWidget(value);
   row->addWidget(tag, 0, Qt::AlignVCenter);
@@ -386,6 +392,12 @@ MainWindow::MainWindow(QWidget* parent, const QString& settings_root,
   connect(export_clip_action_, &QAction::triggered, this, &MainWindow::ExportClip);
   addAction(export_clip_action_);
 
+  scene_detect_action_ = new QAction(QStringLiteral("自动场景分割..."), this);
+  scene_detect_action_->setObjectName(QStringLiteral("sceneDetectAction"));
+  scene_detect_action_->setEnabled(false);
+  connect(scene_detect_action_, &QAction::triggered, this, &MainWindow::ShowSceneDetectDialog);
+  addAction(scene_detect_action_);
+
   // T5.4 截图：S 在按键瞬间引用当前已显示帧，编码/写盘在 SnapshotService 工作线程。
   snapshot_action_ = new QAction(QStringLiteral("截图"), this);
   snapshot_action_->setShortcut(Qt::Key_S);
@@ -546,12 +558,19 @@ MainWindow::MainWindow(QWidget* parent, const QString& settings_root,
   tags->setContentsMargins(0, 0, 6, 0);
   tags->setSpacing(5);
   using lapian::ui::GlyphId;
+  const QFontMetrics tag_fm(lapian::ui::MonoFont(11));
   audio_label_ = AddStatusTag(metrics, tags, QStringLiteral("audioInfo"), QStringLiteral("无音频"),
-                              QStringLiteral("音频轨道与输出状态"), GlyphId::kVolume);
+                              QStringLiteral("音频轨道与输出状态"), GlyphId::kVolume,
+                              tag_fm.horizontalAdvance(QStringLiteral("48kHz 2ch")));
   cache_label_ = AddStatusTag(metrics, tags, QStringLiteral("cacheInfo"), QStringLiteral("缓存 —"),
-                              QStringLiteral("在线缓存占用"), GlyphId::kFolder);
+                              QStringLiteral("在线缓存占用"), GlyphId::kFolder,
+                              tag_fm.horizontalAdvance(QStringLiteral("缓存 999.9MB")));
   waveform_label_ = AddStatusTag(metrics, tags, QStringLiteral("waveformInfo"), QStringLiteral("波形：—"),
-                                 QStringLiteral("波形生成状态"), GlyphId::kWave);
+                                 QStringLiteral("波形生成状态"), GlyphId::kWave,
+                                 tag_fm.horizontalAdvance(QStringLiteral("波形：100%")));
+  audio_label_->setAlignment(Qt::AlignCenter);
+  cache_label_->setAlignment(Qt::AlignCenter);
+  waveform_label_->setAlignment(Qt::AlignCenter);
   statusBar()->addPermanentWidget(metrics);
 
   speed_label_ = new QLabel(QStringLiteral("1x"), this);
@@ -875,7 +894,7 @@ void MainWindow::AdoptShellWidgets() {
   transport->BindActions(play_action_, prev_action_, next_action_,
                          loop_in_action_, loop_out_action_, loop_toggle_action_,
                          waveform_action_, mark_action_, export_clip_action_, snapshot_action_,
-                         fullscreen_action_, mute_action_);
+                         fullscreen_action_, mute_action_, scene_detect_action_);
   if (shell_->timelinePanel() != nullptr) {
     shell_->timelinePanel()->BindActions(zoom_in_action_, zoom_out_action_);
   }
@@ -884,7 +903,7 @@ void MainWindow::AdoptShellWidgets() {
   connect(transport, &TransportBar::lastFrameRequested, this,
           [this]() { JumpToEdgeFrame(true); });
   connect(transport, &TransportBar::inspectorToggled, this,
-          [this](bool collapsed) { shell_->SetInspectorCollapsed(collapsed); });
+          [this](bool collapsed) { shell_->SetInspectorCollapsed(collapsed, true); });
   transport->AdoptVolume(volume_slider_);
   if (shell_->banner() != nullptr) {
     connect(shell_->banner(), &BannerSlot::noticesChanged, this,
@@ -1232,6 +1251,142 @@ void MainWindow::SyncClipAction() {
       loop_.out() < static_cast<qint64>(session_->index().size()) &&
       (!session_->IsGrowing() || online_index_complete_);
   export_clip_action_->setEnabled(ready && completeFile && !exporting_clip_);
+  SyncSceneDetectAction();
+}
+
+void MainWindow::SyncSceneDetectAction() {
+  if (!scene_detect_action_) return;
+  const bool completeFile = !online_mode_ || online_cache_hit_ ||
+      (online_ && online_->progress().complete);
+  const bool ready = CanEditLoop() && session_->index().IsReliable() &&
+      (!session_->IsGrowing() || online_index_complete_);
+  scene_detect_action_->setEnabled(ready && completeFile);
+}
+
+void MainWindow::ResetSceneDetectState() {
+  scene_detect_video_key_.clear();
+  if (timeline_ != nullptr) {
+    timeline_->ClearSceneCuts();
+  }
+  if (scene_detect_dialog_) {
+    scene_detect_dialog_->close();
+    scene_detect_dialog_->deleteLater();
+    scene_detect_dialog_.clear();
+  }
+}
+
+void MainWindow::ShowSceneDetectDialog() {
+  SyncSceneDetectAction();
+  if (!scene_detect_action_ || !scene_detect_action_->isEnabled() || !session_ || !session_->IsOpen()) {
+    return;
+  }
+  const QString key = ReportVideoKey();
+  if (scene_detect_dialog_ && scene_detect_video_key_ == key) {
+    scene_detect_dialog_->show();
+    scene_detect_dialog_->raise();
+    scene_detect_dialog_->activateWindow();
+    return;
+  }
+
+  lapian::app::SceneDetectInput input;
+  input.video_path = online_mode_ ? CacheHitPreviewPath()
+                                  : QString::fromStdString(session_->path_utf8());
+  input.title = online_mode_ ? (online_title_.isEmpty() ? online_bvid_ : online_title_)
+                             : QFileInfo(input.video_path).completeBaseName();
+  input.info = session_->info();
+  input.index = session_->index();
+
+  if (scene_detect_dialog_) {
+    scene_detect_video_key_ = key;
+    scene_detect_dialog_->ResetInput(std::move(input));
+    scene_detect_dialog_->show();
+    scene_detect_dialog_->raise();
+    scene_detect_dialog_->activateWindow();
+    return;
+  }
+
+  lapian::app::SceneDialogCallbacks cbs;
+  cbs.jump_to_frame = [this](std::int64_t frame) {
+    if (session_ && session_->IsOpen()) {
+      GoToFrame(frame);
+    }
+  };
+  cbs.set_work_range = [this](std::int64_t in_frame, std::int64_t out_frame) {
+    if (!CanEditLoop()) return;
+    loop_.SetIn(in_frame);
+    loop_.SetOut(out_frame);
+    SyncLoopUi();
+    OnWorkRangeChanged();
+    GoToFrame(in_frame);
+    statusBar()->showMessage(
+        QStringLiteral("已设镜头工作区 A=%1 B=%2（%3 帧）")
+            .arg(static_cast<qlonglong>(in_frame))
+            .arg(static_cast<qlonglong>(out_frame))
+            .arg(static_cast<qlonglong>(out_frame - in_frame + 1)),
+        4000);
+  };
+  cbs.preview_cuts = [this](const std::vector<std::int64_t>& frames) {
+    if (timeline_ != nullptr) {
+      timeline_->SetSceneCuts(frames);
+    }
+  };
+  cbs.apply_marks = [this](const QVector<lapian::app::SceneCut>& cuts,
+                           bool replace_existing_scene_marks) -> int {
+    if (!session_ || !session_->IsOpen() || !marks_) return 0;
+    FlushMarkEditor();
+    if (replace_existing_scene_marks) {
+      std::vector<std::string> to_remove;
+      for (const auto& m : marks_->marks()) {
+        if (m.note == "自动场景分割") {
+          to_remove.push_back(m.id);
+        }
+      }
+      for (const auto& id : to_remove) {
+        marks_->RemoveMark(id);
+      }
+    }
+    std::set<std::int64_t> existing_frames;
+    for (const auto& m : marks_->marks()) {
+      existing_frames.insert(m.frame);
+    }
+    int added = 0;
+    int shot_num = 2;
+    for (const auto& c : cuts) {
+      if (existing_frames.count(c.frame) == 0) {
+        const QString label = QStringLiteral("场景切点 #%1").arg(shot_num);
+        if (marks_->AddMark(c.frame, c.pts_us, label.toStdString(), "自动场景分割")) {
+          existing_frames.insert(c.frame);
+          ++added;
+        }
+      }
+      ++shot_num;
+    }
+    if (added > 0 || replace_existing_scene_marks) {
+      marks_dirty_ = true;
+      SaveMarks(true);
+      RefreshMarksUi();
+      if (shell_ && shell_->inspectorPanel()) {
+        shell_->SetInspectorCollapsed(false);
+        shell_->inspectorPanel()->SetTab(lapian::ui::InspectorPanel::Tab::kMarks);
+      }
+    }
+    statusBar()->showMessage(
+        QStringLiteral("已添加 %1 个场景切点标记").arg(added), 4000);
+    return added;
+  };
+  cbs.export_shot = [this](std::int64_t in_frame, std::int64_t out_frame) {
+    if (!CanEditLoop()) return;
+    loop_.SetIn(in_frame);
+    loop_.SetOut(out_frame);
+    SyncLoopUi();
+    OnWorkRangeChanged();
+    ExportClip();
+  };
+
+  scene_detect_video_key_ = key;
+  scene_detect_dialog_ =
+      new lapian::app::SceneDetectDialog(std::move(input), std::move(cbs), this);
+  scene_detect_dialog_->show();
 }
 
 void MainWindow::ExportClip() {
@@ -1673,6 +1828,7 @@ void MainWindow::ShowShellHelp() {
 }
 
 MainWindow::~MainWindow() {
+  ResetSceneDetectState();
   report_windows_.reset();
   if (QCoreApplication::instance() != nullptr) {
     QObject::disconnect(qApp, nullptr, this, nullptr);
@@ -2045,11 +2201,11 @@ QStringList MainWindow::LayoutProblemsV2() const {
     return std::abs(value - expected) <= 2;
   };
 
-  // 每栏高度 = 令牌 ±2（规划 §4.4 硬断言：防止"门槛达标但栏位偷偷长胖"）。
+  // 每栏高度 = 令牌 ±2（全屏模式只展示纯视频画面，所有壳层元素高度为 0）。
   if (!is_near(shell_->TopBarHeight(), fullscreen ? 0 : tokens.appbar)) {
     problems << QStringLiteral("appbar-height");
   }
-  if (!is_near(shell_->TransportHeight(), tokens.transport)) {
+  if (!is_near(shell_->TransportHeight(), fullscreen ? 0 : tokens.transport)) {
     problems << QStringLiteral("transport-height");
   }
   if (!is_near(status_visible ? statusBar()->height() : 0,
@@ -2057,31 +2213,37 @@ QStringList MainWindow::LayoutProblemsV2() const {
     problems << QStringLiteral("status-height");
   }
   const int timeline_h = shell_->TimelineHeight();
-  const int expect_timeline =
-      shell_->timelineUserResized() ? timeline_h : tokens.timeline;
-  if (!is_near(timeline_h, expect_timeline)) {
-    problems << QStringLiteral("timeline-height");
-  }
-  if (timeline_h < tokens.timeline_min) {
-    problems << QStringLiteral("timeline-too-small");
-  }
-  if (!shell_->timelineUserResized() && timeline_h > tokens.timeline_max + 2) {
-    problems << QStringLiteral("timeline-too-tall");
+  if (fullscreen) {
+    if (timeline_h != 0) {
+      problems << QStringLiteral("timeline-height");
+    }
+  } else {
+    const int expect_timeline =
+        shell_->timelineUserResized() ? timeline_h : tokens.timeline;
+    if (!is_near(timeline_h, expect_timeline)) {
+      problems << QStringLiteral("timeline-height");
+    }
+    if (timeline_h < tokens.timeline_min) {
+      problems << QStringLiteral("timeline-too-small");
+    }
+    if (!shell_->timelineUserResized() && timeline_h > tokens.timeline_max + 2) {
+      problems << QStringLiteral("timeline-too-tall");
+    }
   }
 
-  // 画面高 = 客户区高 − 固定合计（逐项用令牌算，不从实际控件反推）。
+  // 画面高 = 客户区高 − 固定合计（全屏时画面占满整个窗口）。
   int expected_fixed = 0;
   if (!fullscreen) {
     expected_fixed += tokens.appbar;
     expected_fixed += tokens.status;
     expected_fixed += 2 * tokens.margin;
+    if (shell_->BannerHeight() > 0) {
+      expected_fixed += shell_->BannerHeight();
+    }
+    expected_fixed += tokens.handle;
+    expected_fixed += tokens.transport;
+    expected_fixed += timeline_h;
   }
-  if (shell_->BannerHeight() > 0) {
-    expected_fixed += shell_->BannerHeight();
-  }
-  expected_fixed += tokens.handle;
-  expected_fixed += tokens.transport;
-  expected_fixed += timeline_h;
   const int expected_stage = height() - expected_fixed;
   if (!is_near(stage_->height(), expected_stage)) {
     problems << QStringLiteral("stage-height");
@@ -2125,8 +2287,9 @@ QStringList MainWindow::LayoutProblemsV2() const {
       problems << QStringLiteral("gfx-too-small");
     }
   }
-  if (shell_->vSplit()->handleWidth() != tokens.handle ||
-      shell_->hSplit()->handleWidth() != tokens.handle) {
+  const int expect_handle = fullscreen ? 0 : tokens.handle;
+  if (shell_->vSplit()->handleWidth() != expect_handle ||
+      shell_->hSplit()->handleWidth() != expect_handle) {
     problems << QStringLiteral("splitter-width");
   }
   if (lapian::ui::DensityIndex(tokens.density) < 0) {
@@ -6221,6 +6384,7 @@ void MainWindow::OpenLocalMedia(const QString& path,
   }
 
   // 新文件从“循环：关”开始；A/B 需要索引，扫描中由 SyncLoopUi 禁用。
+  ResetSceneDetectState();
   loop_.Clear();
   SyncLoopUi();
   // W1：工作区 A/B 按视频记忆——每次换会话重置，等索引就绪后恢复一次。
@@ -8915,12 +9079,11 @@ void MainWindow::EnterFullScreen() {
   timer.start();
   showFullScreen();
   fullscreen_last_toggle_ms_ = timer.elapsed();
-  // UI v2：全屏隐藏顶栏/横幅/状态栏/检查器，Transport 与时间轴保留（规划 §3.1）。
+  // 全屏画面：纯粹全屏视频画面，隐藏所有软件壳层元素（顶栏/横幅/状态栏/检查器/播放栏/时间轴）。
   if (shell_ != nullptr) {
     shell_->SetFullScreenChrome(true);
     statusBar()->hide();
     if (shell_->transport() != nullptr) {
-      // M5 第 17 行：全屏时全屏按钮的 tooltip 变成"退出全屏（Esc）"。
       shell_->transport()->SetFullScreenActive(true);
     }
   }
@@ -8929,7 +9092,6 @@ void MainWindow::EnterFullScreen() {
   if (gfx_ != nullptr) {
     gfx_->update();
   }
-  statusBar()->showMessage(QStringLiteral("已进入全屏：F / Esc 退出"), 2500);
   qInfo() << "进入全屏:" << width() << "x" << height()
           << "耗时" << fullscreen_last_toggle_ms_ << "ms";
 }
@@ -9838,6 +10000,7 @@ void MainWindow::ShowOpenError(const QString& message) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+  ResetSceneDetectState();
   if (report_windows_ && !report_windows_->CloseAll()) { event->ignore(); return; }
   const bool close_log = qEnvironmentVariableIsSet("LAPIAN_ONLINE_LOG");
   auto close_mark = [close_log](const char* step) {

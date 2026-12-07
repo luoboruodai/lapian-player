@@ -18,6 +18,7 @@ class QPlainTextEdit;
 class QPoint;
 class QTreeWidget;
 class QTreeWidgetItem;
+class QVariantAnimation;
 
 // T5.2 标记侧栏：帧号/标签/备注摘要、点击跳转、删除入口、实际存储位置与警告。
 // T5.3 备注编辑：选中标记后可在底部编辑标签与备注，失焦/回车提交。
@@ -85,6 +86,7 @@ class MarkPanel : public QWidget {
 
   void LoadEditorForCurrent();
   void ClearEditor();
+  void SetEditorVisibleAnimated(bool visible);
   bool CommitEditor();
   const lapian::core::Mark* FindMark(const QString& id) const;
   lapian::core::Mark* FindMarkMutable(const QString& id);
@@ -104,6 +106,8 @@ class MarkPanel : public QWidget {
   QLabel* editor_title_ = nullptr;
   QLineEdit* label_edit_ = nullptr;
   QPlainTextEdit* note_edit_ = nullptr;
+  QVariantAnimation* editor_anim_ = nullptr;
+  bool editor_target_visible_ = false;
 
   std::vector<lapian::core::Mark> marks_;
   int warning_count_ = 0;

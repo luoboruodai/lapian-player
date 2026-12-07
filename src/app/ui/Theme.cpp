@@ -122,9 +122,9 @@ QWidget[statusChip="true"][tone="warn"] QLabel { color: @warn; }
 #v2PlayButton:disabled { background: @border; }
 #v2ZoomIn, #v2ZoomOut, #v2ZoomFit { color: @text_dim; }
 #v2InspectorRail { background: transparent; color: @text_meta; }
-#v2InspectorHead { background: @surface2; border-bottom: 1px solid @border;
+#v2InspectorHead, #v2InspectorRailHead { background: @surface2; border-bottom: 1px solid @border;
   border-radius: 0; }
-#v2InspectorFooter { background: @surface2; border-top: 1px solid @border;
+#v2InspectorFooter, #v2InspectorRailFooter { background: @surface; border-top: 1px solid @border;
   border-radius: 0; }
 #v2StoreText { color: @text_meta; }
 #v2StoreText[warning="true"] { color: @warn; }
@@ -228,6 +228,18 @@ QGroupBox { color: @text_dim; }
 #cacheStatusLabel[state="ok"] { color: @ok; }
 #cacheStatusLabel[state="error"] { color: @err; }
 #v2HelpDialog QLabel { color: @text; }
+#sceneDetectDialog QPushButton { background: @surface2; color: @text; border: 1px solid @border_strong;
+  border-radius: 4px; padding: 5px 12px; }
+#sceneDetectDialog QPushButton:hover { background: @surface3; border-color: @accent; }
+#sceneDetectDialog QPushButton:disabled { color: @text_mute; background: @surface; border-color: @border; }
+#sceneDetectDialog #sceneApplyMarksButton { background: @accent; color: @appbg; border-color: @accent;
+  font-weight: 600; }
+#sceneDetectDialog #sceneApplyMarksButton:hover { background: #78a2f4; }
+#sceneDetectDialog #sceneApplyMarksButton:disabled { background: @surface; color: @text_mute; border-color: @border; }
+#sceneDetectDialog QProgressBar { background: @surface2; border: none; border-radius: 2px; }
+#sceneDetectDialog QProgressBar[idle="true"] { background: transparent; }
+#sceneDetectDialog QProgressBar::chunk { background: @accent; border-radius: 2px; }
+#sceneDetectDialog QProgressBar[idle="true"]::chunk { background: transparent; }
 QToolTip { background: @surface3; color: @text; border: 1px solid @border_strong;
   padding: 3px 6px; }
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {

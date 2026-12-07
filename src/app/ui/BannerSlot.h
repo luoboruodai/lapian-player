@@ -14,6 +14,7 @@
 class QLabel;
 class QPushButton;
 class QResizeEvent;
+class QVariantAnimation;
 
 // 横幅槽（规划 §1-Q4 / §2.1 / 附录 A.3）：同一时刻只有 1 条横幅，参与纵向
 // 布局（出现时把下面整体推下，**不覆盖**画面/时间轴）。高度 0 或令牌。
@@ -105,4 +106,5 @@ class BannerSlot : public QWidget {
       lapian::media::StatusNoticeKind::kNoAudio;
 
   int height_token_ = 26;
+  QVariantAnimation* height_anim_ = nullptr;
 };

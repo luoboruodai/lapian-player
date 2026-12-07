@@ -1,6 +1,8 @@
 > 给后续新开对话的 agent：先读本文件，再读 [spec.md](spec.md)、[plan.md](plan.md)、[tasks.md](tasks.md)。
 > 产品决策以 `spec.md` v0.4 为准；技术方案以 `plan.md` + ADR 为准；v1 任务以 `tasks.md` 为准，**v2 以 [tasks-v2.md](tasks-v2.md) 为准**。
 >
+> **2026-12-07 v0.3.0 补充**：用户已批准自动场景分割、播放栏布局稳定性与纯视频全屏。场景检测使用空间色彩、边缘结构和 6/12 帧双时间尺度联合判定硬切与 MG 转场，提供低/中/高灵敏度、镜头跳转、A/B 工作区、批量标记与镜头导出；入口位于播放栏循环与波形按钮之间。全屏隐藏全部软件面板，Esc/F/双击退出。历史“全屏保留 Transport/时间轴”的描述以本次用户批准的新行为为准。构建与验收见 `docs/release-2026-12-07-v0.3.0.md`。
+>
 > **2026-10-30 macOS 补充（`macos-port` 分支）**：用户已明确批准新增 macOS 平台，原 Windows-only 历史约束不再阻止本次移植。实现与验收边界见 [ADR-008](docs/adr/ADR-008-macos-port.md)：Qt 软件渲染、CoreAudio、libcurl、钥匙串、POSIX 文件接口与共享读锁。构建 `./scripts/build-macos.sh`，打包 `./scripts/package-macos.sh`。当前真实窗口已验证播放、双向逐帧、标记和 720p 截图；CTest 为 **35/35**（4 个可选 VFR/10-bit/Windows 硬解用例跳过），warm-only 起点已修为 `frame−CacheWindowLocked()`。macOS 不继承 Windows D3D11 性能结论，未验证 Intel、Apple 公证和真实手机扫码。下文 Windows 历史记录仅用于 Windows 维护，macOS 以本补充和 ADR-008 为准。
 >
 > **发布补充**：FFmpeg 9.0.2 使用 `scripts/build-ffmpeg-macos.sh` 从官方源码构建最小 LGPL 动态库，不使用 Homebrew GPL-enabled 构建。匿名接口探针 **38/38**，最终 DMG 的匿名 DASH 端到端 **25/25**，本地 720p 截图与窗口逐帧已实测；69 个 Mach-O 依赖检查无缺失，DMG/ZIP 已生成。双语文档与最终附件信息见 [release](docs/release-2026-10-30-macos-arm64.md)。

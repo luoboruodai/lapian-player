@@ -1,11 +1,14 @@
 #include "app/ui/BannerSlot.h"
 
+#include <QEasingCurve>
 #include <QFont>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QStyle>
+#include <QVariantAnimation>
 
 #include <algorithm>
 
@@ -90,12 +93,68 @@ void BannerSlot::AdoptBannerRow(QWidget* banner_row) {
 
 void BannerSlot::SetHeightToken(int token) {
   height_token_ = std::max(0, token);
-  Refresh();
+  if (height_anim_ != nullptr &&
+      height_anim_->state() == QAbstractAnimation::Running) {
+    height_anim_->stop();
+  }
+  const bool shown = primary_index_ != lapian::media::kNoNotice && row_ != nullptr;
+  const int target = shown ? height_token_ : 0;
+  setFixedHeight(target);
+  if (row_ != nullptr) {
+    row_->setVisible(shown);
+  }
+  if (icon_ != nullptr) {
+    icon_->setVisible(shown);
+  }
 }
 
 void BannerSlot::Refresh() {
   const bool shown = primary_index_ != lapian::media::kNoNotice && row_ != nullptr;
   const int target = shown ? height_token_ : 0;
+  if (shown) {
+    if (row_ != nullptr) {
+      row_->setVisible(true);
+    }
+    if (icon_ != nullptr) {
+      icon_->setVisible(true);
+    }
+  }
+  const int current = height();
+  const bool token_changed_while_shown = shown && current > 0 && current != target;
+  const bool can_animate =
+      isVisible() && current != target && !token_changed_while_shown &&
+      QGuiApplication::platformName() != QStringLiteral("offscreen");
+  if (can_animate) {
+    if (height_anim_ == nullptr) {
+      height_anim_ = new QVariantAnimation(this);
+      height_anim_->setDuration(180);
+      height_anim_->setEasingCurve(QEasingCurve::OutCubic);
+      connect(height_anim_, &QVariantAnimation::valueChanged, this,
+              [this](const QVariant& value) {
+                setFixedHeight(std::max(0, value.toInt()));
+              });
+      connect(height_anim_, &QVariantAnimation::finished, this, [this]() {
+        const bool keep = primary_index_ != lapian::media::kNoNotice && row_ != nullptr;
+        if (!keep) {
+          if (row_ != nullptr) {
+            row_->setVisible(false);
+          }
+          if (icon_ != nullptr) {
+            icon_->setVisible(false);
+          }
+        }
+      });
+    }
+    height_anim_->stop();
+    height_anim_->setStartValue(current);
+    height_anim_->setEndValue(target);
+    height_anim_->start();
+    return;
+  }
+  if (height_anim_ != nullptr &&
+      height_anim_->state() == QAbstractAnimation::Running) {
+    height_anim_->stop();
+  }
   if (height() != target || minimumHeight() != target ||
       maximumHeight() != target) {
     setFixedHeight(target);

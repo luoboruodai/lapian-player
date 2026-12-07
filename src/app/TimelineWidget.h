@@ -115,6 +115,11 @@ class TimelineWidget : public QWidget {
   // 返回距离 x（逻辑像素）不超过 tolerance_px 的最近标记帧；没有返回 -1。
   std::int64_t MarkFrameAtX(double x, double tolerance_px = 5.0) const;
 
+  // 自动场景分割切点叠加层（浅青色竖线，区分于手动粉色标记）。
+  void SetSceneCuts(std::vector<std::int64_t> frames);
+  void ClearSceneCuts();
+  const std::vector<std::int64_t>& scene_cuts() const { return scene_cuts_; }
+
  signals:
   // 按下时发一次；拖动中目标帧变化时发；松开时发最终目标帧。
   void scrubStarted(qint64 frame);
@@ -151,6 +156,7 @@ class TimelineWidget : public QWidget {
   void NotifyViewChanged();
   void DrawWaveform(QPainter& painter, const QRectF& rect);
   void DrawLoopRange(QPainter& painter, const QRectF& rect);
+  void DrawSceneCuts(QPainter& painter, const QRectF& rect);
   void DrawMarks(QPainter& painter, const QRectF& rect);
   void DrawPlayhead(QPainter& painter);
   double FramePtsSeconds(std::int64_t frame) const;
@@ -183,6 +189,7 @@ class TimelineWidget : public QWidget {
   bool waveform_visible_ = true;
   lapian::core::LoopRange loop_range_;
   std::vector<std::int64_t> marks_;
+  std::vector<std::int64_t> scene_cuts_;
 
   // C5：边缘自动平移状态（只影响 scrub 拖动，不新增视图状态）。
   QTimer* auto_pan_timer_ = nullptr;

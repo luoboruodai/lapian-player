@@ -1,10 +1,13 @@
 #include "app/ui/PlayerShell.h"
 
 #include <QApplication>
+#include <QEasingCurve>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QResizeEvent>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -50,10 +53,12 @@ PlayerShell::PlayerShell(QWidget* parent) : QWidget(parent) {
   workspace_layout->setSpacing(0);
   root->addWidget(workspace_, 1);
 
-  // The time ruler belongs to the entire workspace, including the shot inspector.
+  // 上半区左右分栏：左侧是「视频画面 + 播放控制栏」，右侧是「检查器侧边栏」，
+  // 两者共享上半区高度，底部与时间轴面板平齐；检查器内部页脚与播放栏等高对齐。
   v_split_ = new PlayerSplitter(Qt::Vertical, workspace_);
   v_split_->setObjectName(QStringLiteral("v2VSplit"));
   workspace_layout->addWidget(v_split_, 1);
+
   h_split_ = new PlayerSplitter(Qt::Horizontal, nullptr);
   h_split_->setObjectName(QStringLiteral("v2HSplit"));
   v_split_->addWidget(h_split_);
@@ -97,9 +102,9 @@ PlayerShell::PlayerShell(QWidget* parent) : QWidget(parent) {
   inspector_panel_ = new InspectorPanel(inspector_host_);
   inspector_layout->addWidget(inspector_panel_, 1);
   connect(inspector_panel_, &InspectorPanel::collapseRequested, this,
-          [this]() { SetInspectorCollapsed(true); });
+          [this]() { SetInspectorCollapsed(true, true); });
   connect(inspector_panel_, &InspectorPanel::expandRequested, this,
-          [this]() { SetInspectorCollapsed(false); });
+          [this]() { SetInspectorCollapsed(false, true); });
 
   connect(timeline_panel_, &TimelinePanel::fitRequested, this,
           &PlayerShell::fitTimelineRequested);
@@ -151,9 +156,10 @@ void PlayerShell::ApplyTokens() {
   ApplyTimelineConstraints();
   timeline_panel_->ApplyTokens(tokens_);
   video_column_->setMinimumHeight(kVideoColumnMinHeightBase + tokens_.transport);
-  v_split_->SetHandleWidthPx(tokens_.handle);
-  h_split_->SetHandleWidthPx(tokens_.handle);
+  v_split_->SetHandleWidthPx(fullscreen_chrome_ ? 0 : tokens_.handle);
+  h_split_->SetHandleWidthPx(fullscreen_chrome_ ? 0 : tokens_.handle);
 
+  StopInspectorAnimation();
   if (inspector_collapsed_) {
     inspector_host_->setMinimumWidth(tokens_.inspector_collapsed);
     inspector_host_->setMaximumWidth(tokens_.inspector_collapsed);
@@ -217,6 +223,19 @@ void PlayerShell::ApplySplitSizes() {
   }
   applying_sizes_ = true;
 
+  if (fullscreen_chrome_) {
+    const int vtotal = v_split_->height();
+    const int htotal = h_split_->width();
+    if (vtotal > 0) {
+      v_split_->setSizes(QList<int>{vtotal, 0});
+    }
+    if (htotal > 0) {
+      h_split_->setSizes(QList<int>{htotal, 0});
+    }
+    applying_sizes_ = false;
+    return;
+  }
+
   const int handle = tokens_.handle;
   int timeline_h = timeline_user_resized_ ? timeline_user_height_ : tokens_.timeline;
   timeline_h = std::clamp(timeline_h, tokens_.timeline_min, tokens_.timeline_max);
@@ -241,29 +260,34 @@ void PlayerShell::ApplySplitSizes() {
     v_split_->setSizes(QList<int>{512, timeline_h});
   }
 
-  const int htotal = h_split_->width();
-  int inspector_w = inspector_collapsed_
-                        ? tokens_.inspector_collapsed
-                        : (inspector_user_resized_ ? inspector_user_width_
-                                                   : tokens_.inspector);
-  if (inspector_collapsed_) {
-    inspector_w = tokens_.inspector_collapsed;
-  } else {
-    inspector_w = std::clamp(inspector_w, tokens_.inspector_min,
-                             tokens_.inspector_max);
-  }
-  if (htotal > 0) {
-    int left_w = htotal - handle - inspector_w;
-    if (left_w < 420) {
-      left_w = std::min(htotal - handle, 420);
-      inspector_w = std::max(0, htotal - handle - left_w);
+  const bool anim_running =
+      inspector_anim_ != nullptr &&
+      inspector_anim_->state() == QAbstractAnimation::Running;
+  if (!anim_running) {
+    const int htotal = h_split_->width();
+    int inspector_w = inspector_collapsed_
+                          ? tokens_.inspector_collapsed
+                          : (inspector_user_resized_ ? inspector_user_width_
+                                                     : tokens_.inspector);
+    if (inspector_collapsed_) {
+      inspector_w = tokens_.inspector_collapsed;
+    } else {
+      inspector_w = std::clamp(inspector_w, tokens_.inspector_min,
+                               tokens_.inspector_max);
     }
-    if (inspector_host_->width() != inspector_w ||
-        video_column_->width() != left_w) {
-      h_split_->setSizes(QList<int>{left_w, inspector_w});
+    if (htotal > 0) {
+      int left_w = htotal - handle - inspector_w;
+      if (left_w < 420) {
+        left_w = std::min(htotal - handle, 420);
+        inspector_w = std::max(0, htotal - handle - left_w);
+      }
+      if (inspector_host_->width() != inspector_w ||
+          video_column_->width() != left_w) {
+        h_split_->setSizes(QList<int>{left_w, inspector_w});
+      }
+    } else {
+      h_split_->setSizes(QList<int>{760, inspector_w});
     }
-  } else {
-    h_split_->setSizes(QList<int>{760, inspector_w});
   }
 
   applying_sizes_ = false;
@@ -330,64 +354,149 @@ void PlayerShell::DragSplitter(bool vertical, int delta) {
   QApplication::sendEvent(handle, &release);
 }
 
-void PlayerShell::SetInspectorCollapsed(bool collapsed) {
+void PlayerShell::StopInspectorAnimation() {
+  if (inspector_anim_ != nullptr &&
+      inspector_anim_->state() == QAbstractAnimation::Running) {
+    inspector_anim_->stop();
+  }
+}
+
+void PlayerShell::ApplyInspectorWidthNow(int width) {
+  if (h_split_ == nullptr || inspector_host_ == nullptr) {
+    return;
+  }
+  const int htotal = h_split_->width();
+  const int handle = tokens_.handle;
+  const int clamped = std::clamp(
+      width, tokens_.inspector_collapsed,
+      std::max(tokens_.inspector_collapsed, htotal - handle - 420));
+  applying_sizes_ = true;
+  inspector_host_->setMinimumWidth(clamped);
+  inspector_host_->setMaximumWidth(clamped);
+  if (htotal > 0) {
+    h_split_->setSizes(QList<int>{std::max(420, htotal - handle - clamped),
+                                  clamped});
+  }
+  applying_sizes_ = false;
+}
+
+void PlayerShell::SetInspectorCollapsed(bool collapsed, bool animate) {
   if (inspector_collapsed_ == collapsed) {
     return;
   }
+  StopInspectorAnimation();
+  const int start_width =
+      inspector_host_ == nullptr ? tokens_.inspector : inspector_host_->width();
   inspector_collapsed_ = collapsed;
+  if (collapsed) {
+    if (start_width > tokens_.inspector_collapsed) {
+      inspector_user_width_ = std::clamp(start_width, tokens_.inspector_min,
+                                         tokens_.inspector_max);
+    }
+  } else if (inspector_user_width_ < tokens_.inspector_min) {
+    inspector_user_width_ = tokens_.inspector;
+  }
+
+  const int htotal = h_split_ == nullptr ? 0 : h_split_->width();
+  const int max_allowed =
+      htotal > 0 ? std::max(tokens_.inspector_collapsed,
+                            htotal - tokens_.handle - 420)
+                 : tokens_.inspector_max;
+  int target_width = collapsed
+                         ? tokens_.inspector_collapsed
+                         : std::clamp(inspector_user_resized_
+                                          ? inspector_user_width_
+                                          : tokens_.inspector,
+                                      tokens_.inspector_min,
+                                      std::min(tokens_.inspector_max, max_allowed));
+
+  const bool can_animate =
+      animate && isVisible() && htotal > 0 && start_width > 0 &&
+      start_width != target_width &&
+      QGuiApplication::platformName() != QStringLiteral("offscreen");
+
   // 面板内部先切（折叠 = rail 44 / 展开 = 头 + stack + 页脚），再改 host 宽度；
   // MarkPanel 原对象只 hide，不销毁（--mark-test 的计数/选中不变）。
   if (inspector_panel_ != nullptr) {
     inspector_panel_->SetCollapsed(collapsed);
   }
-  if (collapsed) {
-    if (inspector_host_->width() > tokens_.inspector_collapsed) {
-      inspector_user_width_ = inspector_host_->width();
+  h_split_->SetCollapsed(collapsed);
+
+  if (can_animate) {
+    if (inspector_anim_ == nullptr) {
+      inspector_anim_ = new QVariantAnimation(this);
+      inspector_anim_->setDuration(190);
+      inspector_anim_->setEasingCurve(QEasingCurve::OutCubic);
+      connect(inspector_anim_, &QVariantAnimation::valueChanged, this,
+              [this](const QVariant& value) {
+                ApplyInspectorWidthNow(value.toInt());
+              });
+      connect(inspector_anim_, &QVariantAnimation::finished, this, [this]() {
+        if (inspector_host_ == nullptr) {
+          return;
+        }
+        if (inspector_collapsed_) {
+          inspector_host_->setMinimumWidth(tokens_.inspector_collapsed);
+          inspector_host_->setMaximumWidth(tokens_.inspector_collapsed);
+        } else {
+          inspector_host_->setMinimumWidth(tokens_.inspector_min);
+          inspector_host_->setMaximumWidth(tokens_.inspector_max);
+        }
+        ApplySplitSizes();
+      });
     }
-    inspector_host_->setMinimumWidth(tokens_.inspector_collapsed);
-    inspector_host_->setMaximumWidth(tokens_.inspector_collapsed);
-    h_split_->SetCollapsed(true);
-    if (inspector_user_resized_) {
-      inspector_user_width_ =
-          std::clamp(inspector_user_width_, tokens_.inspector_min,
-                     tokens_.inspector_max);
-    }
+    inspector_anim_->setStartValue(start_width);
+    inspector_anim_->setEndValue(target_width);
+    ApplyInspectorWidthNow(start_width);
+    inspector_anim_->start();
   } else {
-    inspector_host_->setMinimumWidth(tokens_.inspector_min);
-    inspector_host_->setMaximumWidth(tokens_.inspector_max);
-    h_split_->SetCollapsed(false);
-    if (inspector_user_width_ < tokens_.inspector_min) {
-      inspector_user_width_ = tokens_.inspector;
+    if (collapsed) {
+      inspector_host_->setMinimumWidth(tokens_.inspector_collapsed);
+      inspector_host_->setMaximumWidth(tokens_.inspector_collapsed);
+    } else {
+      inspector_host_->setMinimumWidth(tokens_.inspector_min);
+      inspector_host_->setMaximumWidth(tokens_.inspector_max);
     }
+    ApplySplitSizes();
   }
-  ApplySplitSizes();
   emit inspectorCollapsedChanged(inspector_collapsed_);
 }
 
 void PlayerShell::SetFullScreenChrome(bool fullscreen) {
   fullscreen_chrome_ = fullscreen;
+  StopInspectorAnimation();
+  // 全屏画面只显示纯视频画面，隐藏全部软件壳层元素（顶栏/横幅/检查器/播放栏/时间轴）。
   top_bar_->setVisible(!fullscreen);
-  // 横幅槽在无横幅时高 0；全屏时直接隐藏，避免空槽占位。
   banner_->setVisible(!fullscreen);
   inspector_host_->setVisible(!fullscreen);
+  transport_->setVisible(!fullscreen);
+  timeline_panel_->setVisible(!fullscreen);
+  v_split_->setHandleWidth(fullscreen ? 0 : tokens_.handle);
+  h_split_->setHandleWidth(fullscreen ? 0 : tokens_.handle);
   ApplyWorkspaceMargins();
   ApplySplitSizes();
-  // 隐藏/显示检查器会让 QSplitter 重新分配一次空间；本帧的几何还没跟上，
-  // 下一帧再落一次尺寸，保证退出全屏后画面宽度回到进入前（±1px）。
+  // 隐藏/显示检查器与时间轴会让 QSplitter 重新分配一次空间；本帧的几何还没跟上，
+  // 下一帧再落一次尺寸，保证退出全屏后画面尺寸完整恢复。
   QTimer::singleShot(0, this, [this]() { ApplySplitSizes(); });
   updateGeometry();
 }
 
 int PlayerShell::TimelineHeight() const {
-  return timeline_panel_ == nullptr ? 0 : timeline_panel_->height();
+  return timeline_panel_ == nullptr || timeline_panel_->isHidden()
+             ? 0
+             : timeline_panel_->height();
 }
 
 int PlayerShell::InspectorWidth() const {
-  return inspector_host_ == nullptr ? 0 : inspector_host_->width();
+  return inspector_host_ == nullptr || inspector_host_->isHidden()
+             ? 0
+             : inspector_host_->width();
 }
 
 int PlayerShell::TransportHeight() const {
-  return transport_ == nullptr ? 0 : transport_->height();
+  return transport_ == nullptr || transport_->isHidden()
+             ? 0
+             : transport_->height();
 }
 
 int PlayerShell::TopBarHeight() const {

@@ -288,6 +288,10 @@ qt_add_executable(lapian WIN32 MACOSX_BUNDLE
   app/main.cpp
   app/ClipExport.cpp
   app/ClipExport.h
+  app/SceneDetect.cpp
+  app/SceneDetect.h
+  app/SceneDetectDialog.cpp
+  app/SceneDetectDialog.h
   app/MainWindow.cpp
   app/MainWindow.h
   app/report/Report.h

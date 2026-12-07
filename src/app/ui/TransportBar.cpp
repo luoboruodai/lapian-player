@@ -25,11 +25,11 @@ namespace {
 
 using lapian::ui::GlyphId;
 
-// 按 Transport 自身宽度收起按钮。导出按钮与帧号预留宽度增大了保留集，
-// 因此全量档需要更宽的空间；最窄档仍保留导出入口。
-constexpr int kTierVolumeWidth = 900;
-constexpr int kTierAbSpeedWidth = 820;
-constexpr int kTierFirstLastWidth = 700;
+// 按 Transport 自身宽度收起按钮。场景分割图标按钮、导出按钮与帧号预留宽度
+// 增大了保留集，因此全量档需要更宽的空间；最窄档仍保留导出入口。
+constexpr int kTierVolumeWidth = 930;
+constexpr int kTierAbSpeedWidth = 850;
+constexpr int kTierFirstLastWidth = 730;
 
 QColor Dim() { return lapian::ui::Color(lapian::ui::kColorTextDim); }
 QColor Accent() { return lapian::ui::Color(lapian::ui::kColorAccent); }
@@ -209,6 +209,11 @@ TransportBar::TransportBar(QWidget* parent) : QWidget(parent) {
   lapian::ui::BindGlyph(loop_button_, GlyphId::kLoop, Dim(), Accent());
   right->addWidget(loop_button_);
 
+  scene_button_ = MakeIconButton("v2SceneDetectButton", right_group_);
+  scene_button_->setToolTip(QStringLiteral("自动场景分割（检测镜头硬切并生成切点/标记）"));
+  lapian::ui::BindGlyph(scene_button_, GlyphId::kSceneCut, Dim(), Accent());
+  right->addWidget(scene_button_);
+
   wave_button_ = MakeIconButton("v2WaveButton", right_group_);
   wave_button_->setToolTip(QStringLiteral("波形开关（W）"));
   lapian::ui::BindGlyph(wave_button_, GlyphId::kWave, Dim(), Accent());
@@ -284,7 +289,8 @@ void TransportBar::BindActions(QAction* play, QAction* prev, QAction* next,
                                QAction* loop_toggle, QAction* waveform,
                                QAction* mark, QAction* export_clip,
                                QAction* snapshot,
-                               QAction* fullscreen, QAction* mute) {
+                               QAction* fullscreen, QAction* mute,
+                               QAction* scene_detect) {
   play_action_ = play;
   fullscreen_action_ = fullscreen;
   auto bind = [](QToolButton* button, QAction* action, GlyphId glyph) {
@@ -299,6 +305,7 @@ void TransportBar::BindActions(QAction* play, QAction* prev, QAction* next,
   bind(next_button_, next, GlyphId::kStepFwd);
   bind(in_button_, loop_in, GlyphId::kSetIn);
   bind(out_button_, loop_out, GlyphId::kSetOut);
+  bind(scene_button_, scene_detect, GlyphId::kSceneCut);
   bind(wave_button_, waveform, GlyphId::kWave);
   bind(mark_button_, mark, GlyphId::kFlag);
   bind(export_button_, export_clip, GlyphId::kExport);
@@ -642,12 +649,24 @@ void TransportBar::ApplyTokens(const lapian::ui::Tokens& tokens) {
   UpdateFrameWidth();
   UpdateReadoutWidth();
   if (speed_button_ != nullptr) {
-    speed_button_->setFont(
-        lapian::ui::MonoFont(tokens.fs_meta + 1.0, QFont::DemiBold));
-    speed_button_->setFixedSize(34, tokens.btn);
+    const QFont speed_font =
+        lapian::ui::MonoFont(tokens.fs_meta + 1.0, QFont::DemiBold);
+    speed_button_->setFont(speed_font);
+    const QFontMetrics sm(speed_font);
+    const int widest_speed = std::max({
+        38,
+        sm.horizontalAdvance(QStringLiteral("0.25x")) + 10,
+        sm.horizontalAdvance(QStringLiteral("0.75x")) + 10,
+        sm.horizontalAdvance(QStringLiteral("1.25x")) + 10,
+    });
+    speed_button_->setFixedSize(widest_speed, tokens.btn);
   }
   if (buffer_text_ != nullptr) {
-    buffer_text_->setFont(lapian::ui::UiFont(meta_px));
+    const QFont buf_font = lapian::ui::MonoFont(meta_px);
+    buffer_text_->setFont(buf_font);
+    const int min_buf_w =
+        QFontMetrics(buf_font).horizontalAdvance(QStringLiteral("已缓存 999.9/999.9 MB")) + 4;
+    buffer_text_->setMinimumWidth(min_buf_w);
   }
   if (buffer_bar_ != nullptr) {
     buffer_bar_->setFixedHeight(std::max(4, tokens.btn - 20));
@@ -668,8 +687,9 @@ void TransportBar::ApplyTokens(const lapian::ui::Tokens& tokens) {
   }
   for (QToolButton* button :
        {first_button_, prev_button_, next_button_, last_button_, in_button_,
-        out_button_, mute_button_, loop_button_, wave_button_, mark_button_,
-        export_button_, snap_button_, full_button_, inspector_button_}) {
+        out_button_, mute_button_, loop_button_, scene_button_, wave_button_,
+        mark_button_, export_button_, snap_button_, full_button_,
+        inspector_button_}) {
     if (button == nullptr) {
       continue;
     }
@@ -774,8 +794,8 @@ void TransportBar::UpdateNarrowState() {
   if (mark_button_ != nullptr) {
     mark_button_->setVisible(!hide_mark_snap_);
   }
-  // 最窄档保留循环和导出入口；波形、全屏仍可用 W/F 键操作。
-  for (QToolButton* button : {wave_button_, full_button_}) {
+  // 最窄档保留循环和导出入口；场景分割/波形/全屏仍可通过菜单或较宽视图使用。
+  for (QToolButton* button : {scene_button_, wave_button_, full_button_}) {
     if (button != nullptr) {
       button->setVisible(!hide_mark_snap_);
     }

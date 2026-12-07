@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(lapian
-  VERSION 0.2.0
+  VERSION 0.3.0
   DESCRIPTION "拉片软件 — 帧级参考片审阅器"
   LANGUAGES CXX)
 

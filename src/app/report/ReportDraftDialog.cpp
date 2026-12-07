@@ -201,6 +201,9 @@ class DraftDialog final : public QDialog {
     row->addStretch();
     badge_ = new QLabel(header_);
     badge_->setObjectName("draftBadge");
+    badge_->setAlignment(Qt::AlignCenter);
+    badge_->setMinimumWidth(
+        badge_->fontMetrics().horizontalAdvance(QStringLiteral("手动填写模型")) + 18);
     row->addWidget(badge_);
     root->addWidget(header_);
   }
@@ -292,9 +295,10 @@ class DraftDialog final : public QDialog {
     progress_ = new QProgressBar(this);
     progress_->setObjectName("reportDraftProgress");
     progress_->setTextVisible(false);
-    progress_->setRange(0, 0);
-    progress_->setFixedHeight(2);
-    progress_->hide();
+    progress_->setRange(0, 100);
+    progress_->setValue(0);
+    progress_->setFixedHeight(3);
+    progress_->setProperty("idle", true);
     root->addWidget(progress_);
     footer_ = new QWidget(this);
     footer_->setObjectName("draftFooter");
@@ -306,6 +310,13 @@ class DraftDialog final : public QDialog {
     generate_ = Button(QStringLiteral("生成草稿"), "reportDraftGenerate");
     stop_ = Button(QStringLiteral("停止"), "reportDraftStop");
     use_ = Button(QStringLiteral("采用草稿"), "reportDraftUse");
+    const int primary_w =
+        std::max({84, generate_->fontMetrics().horizontalAdvance(QStringLiteral("重新生成")) + 26,
+                  connect_->fontMetrics().horizontalAdvance(QStringLiteral("连接中…")) + 26,
+                  stop_->fontMetrics().horizontalAdvance(QStringLiteral("停止")) + 26});
+    connect_->setMinimumWidth(primary_w);
+    generate_->setMinimumWidth(primary_w);
+    stop_->setMinimumWidth(primary_w);
     actions->addWidget(back_);
     actions->addStretch();
     actions->addWidget(stop_);
@@ -556,7 +567,13 @@ class DraftDialog final : public QDialog {
     stop_->setVisible(busy);
     use_->setVisible(result_->isVisibleTo(this));
     use_->setEnabled(!busy && result);
-    progress_->setVisible(busy);
+    if (progress_->property("idle").toBool() == busy) {
+      progress_->setRange(0, busy ? 0 : 100);
+      progress_->setValue(0);
+      progress_->setProperty("idle", !busy);
+      progress_->style()->unpolish(progress_);
+      progress_->style()->polish(progress_);
+    }
     result_->setReadOnly(generating);
     FitWindow();
   }
@@ -565,7 +582,7 @@ class DraftDialog final : public QDialog {
     page_->layout()->activate();
     layout()->activate();
     const int desired = header_->sizeHint().height() + page_->sizeHint().height() +
-                        footer_->sizeHint().height() + (progress_->isVisibleTo(this) ? 2 : 0) + 2;
+                        footer_->sizeHint().height() + progress_->height() + 2;
     const int minHeight = result_->isVisibleTo(this) ? 470 : 200;
     resize(QSize(width(), qMin(available_.height(), qMax(minHeight, desired))).boundedTo(available_));
   }

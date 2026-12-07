@@ -37,7 +37,7 @@ class TransportBar : public QWidget {
                    QAction* loop_out, QAction* loop_toggle, QAction* waveform,
                    QAction* mark, QAction* export_clip, QAction* snapshot,
                    QAction* fullscreen,
-                   QAction* mute);
+                   QAction* mute, QAction* scene_detect = nullptr);
 
   // 全部是 MainWindow 里已有的原对象（保留 objectName 与 getter）。
   void AdoptVolume(QWidget* volume);      // volumeSlider
@@ -146,6 +146,7 @@ class TransportBar : public QWidget {
   QToolButton* speed_button_ = nullptr;
   QToolButton* mute_button_ = nullptr;
   QToolButton* loop_button_ = nullptr;
+  QToolButton* scene_button_ = nullptr;
   QToolButton* wave_button_ = nullptr;
   QToolButton* mark_button_ = nullptr;
   QToolButton* export_button_ = nullptr;

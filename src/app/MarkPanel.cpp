@@ -7,9 +7,11 @@
 #include <QClipboard>
 #include <QColor>
 #include <QDir>
+#include <QEasingCurve>
 #include <QEvent>
 #include <QFileInfo>
 #include <QFont>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
@@ -27,6 +29,7 @@
 #include <QStringList>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -170,12 +173,6 @@ MarkPanel::MarkPanel(QWidget* parent) : QWidget(parent) {
   title_row->addWidget(storage_label_);
   root->addWidget(title_row_);
 
-  warning_label_ = new QLabel(this);
-  warning_label_->setObjectName(QStringLiteral("markWarning"));
-  warning_label_->setWordWrap(true);
-  warning_label_->hide();
-  root->addWidget(warning_label_);
-
   hint_label_ = new QLabel(QStringLiteral("拖动可选择多条标记"), this);
   hint_label_->setObjectName(QStringLiteral("markHint"));
   root->addWidget(hint_label_);
@@ -204,6 +201,13 @@ MarkPanel::MarkPanel(QWidget* parent) : QWidget(parent) {
   empty_label_->setAlignment(Qt::AlignCenter);
   empty_label_->setWordWrap(true);
   root->addWidget(empty_label_, 1);
+
+  // 警告放于列表下方，避免异步存储警告插入顶部把用户正在阅读的列表行推走。
+  warning_label_ = new QLabel(this);
+  warning_label_->setObjectName(QStringLiteral("markWarning"));
+  warning_label_->setWordWrap(true);
+  warning_label_->hide();
+  root->addWidget(warning_label_);
 
   // T5.3：选中标记后在底部编辑标签/备注；默认隐藏，避免没有选中时占位。
   editor_box_ = new QWidget(this);
@@ -647,7 +651,7 @@ void MarkPanel::LoadEditorForCurrent() {
     if (mark != nullptr) {
       editor_title_->setText(QStringLiteral("编辑 · 帧 %1")
                                  .arg(static_cast<qlonglong>(mark->frame)));
-      editor_box_->show();
+      SetEditorVisibleAnimated(true);
     }
     return;
   }
@@ -662,7 +666,7 @@ void MarkPanel::LoadEditorForCurrent() {
   note_edit_->setPlainText(QString::fromStdString(mark->note));
   editor_title_->setText(
       QStringLiteral("编辑 · 帧 %1").arg(static_cast<qlonglong>(mark->frame)));
-  editor_box_->show();
+  SetEditorVisibleAnimated(true);
 }
 
 void MarkPanel::ClearEditor() {
@@ -670,7 +674,74 @@ void MarkPanel::ClearEditor() {
   label_edit_->clear();
   note_edit_->clear();
   editor_title_->clear();
-  editor_box_->hide();
+  SetEditorVisibleAnimated(false);
+}
+
+void MarkPanel::SetEditorVisibleAnimated(bool visible) {
+  if (editor_box_ == nullptr) {
+    return;
+  }
+  const bool can_animate =
+      isVisible() &&
+      QGuiApplication::platformName() != QStringLiteral("offscreen");
+  if (!can_animate) {
+    if (editor_anim_ != nullptr &&
+        editor_anim_->state() == QAbstractAnimation::Running) {
+      editor_anim_->stop();
+    }
+    editor_target_visible_ = visible;
+    editor_box_->setMaximumHeight(QWIDGETSIZE_MAX);
+    editor_box_->setVisible(visible);
+    return;
+  }
+  if (editor_target_visible_ == visible &&
+      editor_box_->isVisible() == visible &&
+      (editor_anim_ == nullptr ||
+       editor_anim_->state() != QAbstractAnimation::Running)) {
+    return;
+  }
+  editor_target_visible_ = visible;
+  const int full_h =
+      std::max(1, editor_box_->layout() != nullptr
+                      ? editor_box_->layout()->sizeHint().height()
+                      : editor_box_->sizeHint().height());
+  const int start_h = editor_box_->isVisible() ? editor_box_->height() : 0;
+  const int end_h = visible ? full_h : 0;
+  if (visible && !editor_box_->isVisible()) {
+    editor_box_->setMaximumHeight(0);
+    editor_box_->show();
+  }
+  if (start_h == end_h) {
+    editor_box_->setMaximumHeight(visible ? QWIDGETSIZE_MAX : 0);
+    editor_box_->setVisible(visible);
+    return;
+  }
+  if (editor_anim_ == nullptr) {
+    editor_anim_ = new QVariantAnimation(this);
+    editor_anim_->setDuration(180);
+    editor_anim_->setEasingCurve(QEasingCurve::OutCubic);
+    connect(editor_anim_, &QVariantAnimation::valueChanged, this,
+            [this](const QVariant& value) {
+              if (editor_box_ != nullptr) {
+                editor_box_->setMaximumHeight(std::max(0, value.toInt()));
+              }
+            });
+    connect(editor_anim_, &QVariantAnimation::finished, this, [this]() {
+      if (editor_box_ == nullptr) {
+        return;
+      }
+      if (editor_target_visible_) {
+        editor_box_->setMaximumHeight(QWIDGETSIZE_MAX);
+      } else {
+        editor_box_->hide();
+        editor_box_->setMaximumHeight(QWIDGETSIZE_MAX);
+      }
+    });
+  }
+  editor_anim_->stop();
+  editor_anim_->setStartValue(start_h);
+  editor_anim_->setEndValue(end_h);
+  editor_anim_->start();
 }
 
 bool MarkPanel::CommitEditor() {

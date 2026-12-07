@@ -81,6 +81,7 @@ struct PlayUrlData;
 
 namespace lapian::app {
 class OnlineSession;
+class SceneDetectDialog;
 struct OnlineProgress;
 struct OnlineReadyInfo;
 struct OnlineRequest;
@@ -855,6 +856,9 @@ class MainWindow : public QMainWindow {
   void ApplyLoopToggle();
   void ApplyLoopClear();
   void SyncLoopUi();
+  void SyncSceneDetectAction();
+  void ShowSceneDetectDialog();
+  void ResetSceneDetectState();
   // W1（2026-10-27，spec §3.8 / F8-A4）：工作区 A/B 按视频记忆。
   // 只存 A/B（循环开关仍只在本次会话内保持）；A/B 变化 500ms 单次防抖落盘，
   // 切视频/关会话/关窗/测试钩子显式 flush；失败静默（LAPIAN_WORKRANGE_LOG）。
@@ -1009,6 +1013,9 @@ class MainWindow : public QMainWindow {
   QAction* mark_action_ = nullptr;
   QAction* export_clip_action_ = nullptr;
   bool exporting_clip_ = false;
+  QAction* scene_detect_action_ = nullptr;
+  QPointer<lapian::app::SceneDetectDialog> scene_detect_dialog_;
+  QString scene_detect_video_key_;
   QAction* snapshot_action_ = nullptr;
   QAction* fullscreen_action_ = nullptr;
   QAction* exit_fullscreen_action_ = nullptr;

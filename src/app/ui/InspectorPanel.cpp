@@ -89,7 +89,7 @@ class InspectorTab : public QAbstractButton {
   void ApplyTokens(const Tokens& tokens) {
     tokens_ = tokens;
     setFont(UiFont(tokens.fs_body));
-    badge_->setFont(UiFont(tokens.fs_micro));
+    badge_->setFont(MonoFont(tokens.fs_micro));
     badge_->setFixedHeight(std::max(12, tokens_.inspector_head - 10));
     PositionBadge();
     updateGeometry();
@@ -324,15 +324,22 @@ InspectorPanel::InspectorPanel(QWidget* parent) : QWidget(parent) {
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
 
-  // 折叠 rail：竖排“标记 N / 截图 M”+ 展开按钮（原型 .rail）。
+  // 折叠 rail：顶部与展开态 v2InspectorHead 等高齐平（含底部分隔线），
+  // 下面竖排显示“标记 N / 截图 M”，避免折叠瞬间顶栏高度错位。
   rail_ = new QWidget(this);
   rail_->setObjectName(QStringLiteral("v2InspectorRail"));
   SetStyledBackground(rail_);
   rail_->setFocusPolicy(Qt::NoFocus);
   auto* rail_layout = new QVBoxLayout(rail_);
-  rail_layout->setContentsMargins(0, 4, 0, 4);
-  rail_layout->setSpacing(6);
-  expand_button_ = new QToolButton(rail_);
+  rail_layout->setContentsMargins(0, 0, 0, 0);
+  rail_layout->setSpacing(0);
+  rail_head_ = new QWidget(rail_);
+  rail_head_->setObjectName(QStringLiteral("v2InspectorRailHead"));
+  SetStyledBackground(rail_head_);
+  auto* rail_head_layout = new QHBoxLayout(rail_head_);
+  rail_head_layout->setContentsMargins(0, 0, 0, 0);
+  rail_head_layout->setSpacing(0);
+  expand_button_ = new QToolButton(rail_head_);
   expand_button_->setObjectName(QStringLiteral("v2InspectorExpand"));
   expand_button_->setToolTip(QStringLiteral("展开检查器"));
   expand_button_->setFocusPolicy(Qt::NoFocus);
@@ -342,14 +349,21 @@ InspectorPanel::InspectorPanel(QWidget* parent) : QWidget(parent) {
             Color(kColorAccent), 14);
   connect(expand_button_, &QToolButton::clicked, this,
           &InspectorPanel::expandRequested);
-  rail_layout->addWidget(expand_button_, 0, Qt::AlignHCenter);
+  rail_head_layout->addWidget(expand_button_, 0, Qt::AlignCenter);
+  rail_layout->addWidget(rail_head_, 0);
   rail_text_ = new QLabel(rail_);
   rail_text_->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
   rail_text_->setFocusPolicy(Qt::NoFocus);
-  rail_text_->setFont(UiFont(tokens_.fs_micro));
+  rail_text_->setFont(MonoFont(tokens_.fs_micro));
   rail_text_->setWordWrap(false);
+  rail_text_->setContentsMargins(0, 8, 0, 4);
   rail_layout->addWidget(rail_text_, 0, Qt::AlignHCenter);
   rail_layout->addStretch(1);
+  // 折叠态底部留与播放栏等高的页脚条，使收起/展开时侧边栏上下分隔线完全对齐。
+  rail_footer_ = new QWidget(rail_);
+  rail_footer_->setObjectName(QStringLiteral("v2InspectorRailFooter"));
+  SetStyledBackground(rail_footer_);
+  rail_layout->addWidget(rail_footer_, 0);
   rail_->hide();
   layout->addWidget(rail_, 0);
 
@@ -584,14 +598,21 @@ void InspectorPanel::ApplyTokens(const Tokens& tokens) {
   if (head_ != nullptr) {
     head_->setFixedHeight(tokens_.inspector_head);
   }
+  if (rail_head_ != nullptr) {
+    rail_head_->setFixedHeight(tokens_.inspector_head);
+  }
   if (footer_ != nullptr) {
-    footer_->setFixedHeight(tokens_.inspector_foot);
+    // 页脚与左侧播放栏等高对齐，让侧边栏底边与播放栏底边（时间轴顶边）保持一条水平线。
+    footer_->setFixedHeight(tokens_.transport);
+  }
+  if (rail_footer_ != nullptr) {
+    rail_footer_->setFixedHeight(tokens_.transport);
   }
   if (rail_ != nullptr) {
     rail_->setFixedWidth(tokens_.inspector_collapsed);
   }
   if (rail_text_ != nullptr) {
-    rail_text_->setFont(UiFont(tokens_.fs_micro));
+    rail_text_->setFont(MonoFont(tokens_.fs_micro));
   }
   if (expand_button_ != nullptr) {
     expand_button_->setFixedSize(24, tokens_.btn);
@@ -929,12 +950,14 @@ void InspectorPanel::UpdateCounts() {
     }
     badge->setText(QString::number(count));
     const QFontMetrics metrics(badge->font());
-    badge->setFixedWidth(metrics.horizontalAdvance(badge->text()) + 2);
+    // 预留 3 位等宽数字槽宽，避免 0→10→100 推动相邻 Tab。
+    const int min_w = metrics.horizontalAdvance(QStringLiteral("999")) + 2;
+    const int need_w = metrics.horizontalAdvance(badge->text()) + 2;
+    badge->setFixedWidth(std::max(min_w, need_w));
     badge->setVisible(true);
   };
   set_badge(mark_badge_, mark_count_);
   set_badge(shot_badge_, shot_total_count_);
-  // 徽标宽度变化会影响 tab 的 sizeHint。
   for (QAbstractButton* tab : {tab_marks_, tab_shots_, tab_info_}) {
     if (tab != nullptr) {
       tab->updateGeometry();

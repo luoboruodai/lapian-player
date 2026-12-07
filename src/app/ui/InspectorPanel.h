@@ -122,6 +122,8 @@ class InspectorPanel : public QWidget {
 
   // 折叠 rail
   QWidget* rail_ = nullptr;
+  QWidget* rail_head_ = nullptr;
+  QWidget* rail_footer_ = nullptr;
   QLabel* rail_text_ = nullptr;
   QToolButton* expand_button_ = nullptr;
 
