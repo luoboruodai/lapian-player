@@ -21,7 +21,7 @@ jobs:
         shell: pwsh
         run: |
           $cmake = Get-Content CMakeLists.txt -Raw -Encoding UTF8
-          if ($cmake -notmatch 'project\s*\(\s*lapian\s+VERSION\s+0\.2\.0\b') {
+          if ($cmake -notmatch 'project\s*\(\s*lapian\s+VERSION\s+0\.3\.0\b') {
             throw 'This workflow packages only Lapian 0.3.0.'
           }
 
